@@ -1,4 +1,5 @@
 import express from 'express';
+import { handleAiRequest } from '../api/_lib/gemini.js';
 
 import multer from 'multer';
 
@@ -27,6 +28,11 @@ const upload = multer({
 });
 
 
+
+app.post('/api/ai', express.json({ limit: '200kb' }), async (req, res) => {
+  const { status, json } = await handleAiRequest(req.body, req.ip);
+  res.status(status).json(json);
+});
 
 app.get('/api/health', (_req, res) => {
 
@@ -224,7 +230,6 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : 5174;
 
 app.listen(PORT, () => {
 
-  // eslint-disable-next-line no-console
 
   console.log(`TalentScore API listening on http://localhost:${PORT}`);
 

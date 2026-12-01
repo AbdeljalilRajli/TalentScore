@@ -1,209 +1,164 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
-import { Mail, Lock, User, ArrowRight, Chrome, AlertCircle } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { useAuth } from '../firebase/AuthContext';
+import { LogoMark } from '../components/Logo';
+import { Spinner } from '../components/ui';
 
-interface AuthPageProps {
-  onSuccess?: () => void;
-}
+const GoogleIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z" />
+    <path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z" />
+    <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z" />
+  </svg>
+);
 
-const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
+// Plain-language versions of Firebase auth errors
+const friendly = (err: unknown) => {
+  const code = (err as { code?: string })?.code || '';
+  const map: Record<string, string> = {
+    'auth/invalid-credential': 'That email and password do not match',
+    'auth/wrong-password': 'That email and password do not match',
+    'auth/user-not-found': 'No account uses that email',
+    'auth/email-already-in-use': 'An account already uses that email. Sign in instead',
+    'auth/weak-password': 'Use at least 6 characters for the password',
+    'auth/invalid-email': 'That email address does not look right',
+    'auth/too-many-requests': 'Too many attempts. Wait a minute and try again',
+    'auth/popup-closed-by-user': 'The Google window was closed before signing in',
+    'auth/network-request-failed': 'No connection. Check your internet and try again',
+  };
+  return map[code] || 'Something went wrong. Try again';
+};
+
+const afterSignIn = () => {
+  // Return to the page that asked for sign-in
+  if (localStorage.getItem('pending_tracker_redirect')) {
+    localStorage.removeItem('pending_tracker_redirect');
+    window.location.href = '/analyze';
+  } else if (localStorage.getItem('pendingResumeData')) {
+    window.location.href = '/templates';
+  } else {
+    window.location.href = '/dashboard';
+  }
+};
+
+const AuthPage: React.FC = () => {
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<'email' | 'google' | null>(null);
   const { login, signup, loginWithGoogle } = useAuth();
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setLoading(true);
-
+    setLoading('email');
     try {
-      if (isLogin) {
-        await login(email, password);
-      } else {
-        await signup(email, password, name);
-      }
-      onSuccess?.();
-      // Check if there's pending tracker data to restore
-      const pendingRedirect = localStorage.getItem('pending_tracker_redirect');
-      if (pendingRedirect) {
-        localStorage.removeItem('pending_tracker_redirect');
-        window.location.href = '/analyze';
-      } else {
-        // Normal login - redirect to homepage
-        window.location.href = '/';
-      }
+      if (isLogin) await login(email, password);
+      else await signup(email, password, name);
+      afterSignIn();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Authentication failed';
-      // Clean up Firebase error messages
-      setError(message.replace('Firebase: ', '').replace(/\(.*\)/, ''));
+      setError(friendly(err));
     } finally {
-      setLoading(false);
+      setLoading(null);
     }
   };
 
-  const handleGoogleLogin = async () => {
+  const google = async () => {
     setError('');
-    setLoading(true);
+    setLoading('google');
     try {
       await loginWithGoogle();
-      onSuccess?.();
-      // Check if there's pending tracker data to restore
-      const pendingRedirect = localStorage.getItem('pending_tracker_redirect');
-      if (pendingRedirect) {
-        localStorage.removeItem('pending_tracker_redirect');
-        window.location.href = '/analyze';
-      } else {
-        // Normal login - redirect to homepage
-        window.location.href = '/';
-      }
+      afterSignIn();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Google login failed';
-      setError(message.replace('Firebase: ', ''));
+      setError(friendly(err));
     } finally {
-      setLoading(false);
+      setLoading(null);
     }
   };
 
   return (
-    <div className="min-h-screen bg-neutral-50 relative flex items-center justify-center p-4">
-      {/* Subtle background pattern */}
-      <div className="fixed inset-0 bg-[linear-gradient(rgba(72,122,145,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(72,122,145,0.03)_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none" />
-      
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-md relative z-10"
-      >
-        <div className="text-center mb-10">
-          <img 
-            src="/talentscore-logo.png" 
-            alt="TalentScore" 
-            className="h-16 w-auto mx-auto mb-6 object-contain"
-          />
-          <h1 className="text-neutral-900 text-2xl font-semibold mb-2">
-            {isLogin ? 'Welcome back' : 'Create account'}
-          </h1>
-          <p className="text-neutral-500">
-            {isLogin 
-              ? 'Sign in to access your job tracker and saved data' 
-              : 'Get started with AI-powered resume tools'}
-          </p>
-        </div>
+    <div className="flex-1 flex items-center justify-center px-5 py-16">
+      <div className="w-full max-w-[400px] animate-fade-in">
+        <LogoMark size={36} />
+        <h1 className="mt-6 text-[30px] tracking-[-0.02em]">{isLogin ? 'Sign in to TalentScore' : 'Create your account'}</h1>
+        <p className="mt-2 text-[15px] text-neutral-600">
+          {isLogin
+            ? 'Your saved resumes, cover letters and tracker are in your account.'
+            : 'Save resumes, cover letters and applications, and open them on any device.'}
+        </p>
 
-        <div className="bg-white border border-neutral-200 rounded-2xl p-8 shadow-soft">
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-6 p-3 bg-error-50 border border-error-200 rounded-lg flex items-start gap-2"
-            >
-              <AlertCircle className="w-4 h-4 text-error-500 shrink-0 mt-0.5" />
-              <p className="text-error-700 text-sm">{error}</p>
-            </motion.div>
-          )}
-
-          <button
-            onClick={handleGoogleLogin}
-            disabled={loading}
-            className="w-full flex items-center justify-center gap-3 py-3 px-4 bg-white border border-neutral-200 text-neutral-700 font-medium hover:bg-neutral-50 hover:border-neutral-300 transition-colors rounded-xl mb-6 text-sm"
-          >
-            <Chrome className="w-5 h-5" />
-            Continue with Google
-          </button>
-
-          <div className="relative mb-6">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-neutral-200"></div>
-            </div>
-            <div className="relative flex justify-center">
-              <span className="px-3 bg-white text-neutral-400 text-sm font-medium">or</span>
-            </div>
+        {error && (
+          <div className="mt-6 flex items-start gap-2.5 rounded-lg bg-error-50 border border-error-200 px-3.5 py-2.5 text-sm text-error-700">
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" strokeWidth={1.5} />
+            {error}
           </div>
+        )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {!isLogin && (
-              <div>
-                <label className="block text-neutral-700 text-sm mb-2 font-medium">Full Name</label>
-                <div className="relative">
-                  <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-400" />
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="John Doe"
-                    className="w-full bg-neutral-50 text-neutral-900 pl-12 pr-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                    required={!isLogin}
-                  />
-                </div>
-              </div>
-            )}
+        <button onClick={google} disabled={!!loading} className="btn-secondary w-full mt-8">
+          {loading === 'google' ? <Spinner /> : <GoogleIcon />}
+          Continue with Google
+        </button>
 
-            <div>
-              <label className="block text-neutral-700 text-sm mb-2 font-medium">Email</label>
-              <div className="relative">
-                <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-400" />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full bg-neutral-50 text-neutral-900 pl-12 pr-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                  required
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-neutral-700 text-sm mb-2 font-medium">Password</label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-400" />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-neutral-50 text-neutral-900 pl-12 pr-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                  required
-                  minLength={6}
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 text-white py-3 font-semibold transition-all duration-300 hover:translate-y-[-2px] active:translate-y-0 mt-2 rounded-xl shadow-soft hover:shadow-medium"
-            >
-              {loading ? (
-                <div className="w-5 h-5 border-2 border-white/30 border-t-white animate-spin rounded-full" />
-              ) : (
-                <>
-                  {isLogin ? 'Sign In' : 'Create Account'}
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </form>
-
-          <p className="text-center mt-6 text-neutral-500 text-sm">
-            {isLogin ? "Don't have an account?" : "Already have an account?"}{' '}
-            <button
-              onClick={() => {
-                setIsLogin(!isLogin);
-                setError('');
-              }}
-              className="text-primary-500 hover:text-primary-600 font-medium transition-colors"
-            >
-              {isLogin ? 'Sign up' : 'Sign in'}
-            </button>
-          </p>
+        <div className="my-6 flex items-center gap-3 text-xs text-neutral-500">
+          <span className="h-px flex-1 bg-neutral-900/10" />
+          or with email
+          <span className="h-px flex-1 bg-neutral-900/10" />
         </div>
-      </motion.div>
+
+        <form onSubmit={submit} className="space-y-4">
+          {!isLogin && (
+            <label className="block">
+              <span className="label">Name</span>
+              <input className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required />
+            </label>
+          )}
+          <label className="block">
+            <span className="label">Email</span>
+            <input className="field" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+          </label>
+          <label className="block">
+            <span className="label">Password</span>
+            <input
+              className="field"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete={isLogin ? 'current-password' : 'new-password'}
+              minLength={6}
+              required
+            />
+          </label>
+          <button type="submit" disabled={!!loading} className="btn-primary w-full !mt-6">
+            {loading === 'email' && <Spinner />}
+            {isLogin ? 'Sign in' : 'Create account'}
+          </button>
+        </form>
+
+        {/* Google sign-in can create an account too, so this shows in both modes */}
+        <p className="mt-4 text-xs leading-relaxed text-neutral-500">
+          By continuing you agree to the{' '}
+          <a href="/terms" className="text-neutral-700 underline underline-offset-2 decoration-neutral-900/25 hover:decoration-neutral-900">Terms</a>{' '}
+          and confirm you have read the{' '}
+          <a href="/privacy" className="text-neutral-700 underline underline-offset-2 decoration-neutral-900/25 hover:decoration-neutral-900">Privacy</a>{' '}
+          page.
+        </p>
+
+        <p className="mt-6 text-sm text-neutral-600">
+          {isLogin ? 'New here?' : 'Already have an account?'}{' '}
+          <button
+            onClick={() => {
+              setIsLogin(!isLogin);
+              setError('');
+            }}
+            className="text-neutral-900 font-medium underline underline-offset-4 decoration-neutral-900/30 hover:decoration-neutral-900"
+          >
+            {isLogin ? 'Create an account' : 'Sign in'}
+          </button>
+        </p>
+      </div>
     </div>
   );
 };

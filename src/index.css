@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif&family=JetBrains+Mono:wght@400;500&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -7,137 +7,201 @@
 @layer base {
   html {
     @apply bg-neutral-50 text-neutral-900 antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    @apply bg-neutral-50 text-neutral-900;
-    font-family: 'Inter', system-ui, sans-serif;
-    line-height: 1.6;
+    @apply bg-neutral-50 text-neutral-900 font-sans;
+    line-height: 1.55;
   }
 
-  /* Refined typography scale */
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-medium text-neutral-900;
+  }
+
   h1 {
-    @apply text-4xl md:text-5xl lg:text-6xl font-semibold tracking-tight;
-    letter-spacing: -0.03em;
-    line-height: 1.1;
+    @apply text-4xl md:text-5xl;
+    letter-spacing: -0.02em;
+    line-height: 1.08;
   }
 
   h2 {
-    @apply text-3xl md:text-4xl font-semibold tracking-tight;
-    letter-spacing: -0.02em;
-    line-height: 1.15;
+    @apply text-3xl md:text-4xl;
+    letter-spacing: -0.015em;
+    line-height: 1.12;
   }
 
   h3 {
-    @apply text-2xl md:text-3xl font-semibold;
-    letter-spacing: -0.01em;
-    line-height: 1.2;
-  }
-
-  h4 {
-    @apply text-xl md:text-2xl font-medium;
+    @apply text-xl md:text-2xl;
     line-height: 1.25;
   }
 
-  h5, h6 {
-    @apply text-lg font-medium;
+  h4 {
+    @apply text-lg;
     line-height: 1.3;
   }
 
-  p {
-    @apply text-neutral-600 leading-relaxed;
+  h5, h6 {
+    @apply text-base;
+    line-height: 1.4;
   }
 
-  /* Form elements */
+  p {
+    @apply text-neutral-600;
+  }
+
   input, button, select, textarea {
     font-family: inherit;
   }
 
-  /* Focus states */
   :focus-visible {
-    @apply outline-none ring-2 ring-primary-500/50 ring-offset-2 ring-offset-neutral-50;
+    @apply outline-none ring-2 ring-primary-500/60 ring-offset-2 ring-offset-neutral-50;
+  }
+
+  ::selection {
+    background: #FFFB08;
+    color: #09324A;
   }
 }
 
 @layer components {
-  /* Light theme button styles */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-6 py-3 
-           bg-primary-500 hover:bg-primary-600 text-white 
-           font-medium rounded-lg transition-all duration-200
-           shadow-soft hover:shadow-medium
-           active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 h-11 px-5
+           bg-neutral-900 text-neutral-50 font-medium rounded-lg
+           transition-[background-color,transform] duration-150 ease-out
+           hover:bg-neutral-800 active:scale-[0.98]
+           disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-6 py-3 
-           bg-white hover:bg-neutral-100 text-neutral-800 
-           font-medium rounded-lg transition-all duration-200
-           border border-neutral-300 hover:border-neutral-400
-           shadow-soft
-           active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 h-11 px-5
+           bg-paper text-neutral-900 font-medium rounded-lg
+           border border-neutral-900/15
+           transition-[background-color,border-color,transform] duration-150 ease-out
+           hover:bg-white hover:border-neutral-900/25 active:scale-[0.98]
+           disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 
-           text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100
-           font-medium rounded-lg transition-all duration-200
-           active:scale-[0.98];
+    @apply inline-flex items-center justify-center gap-2 h-9 px-3
+           text-neutral-600 font-medium rounded-md
+           transition-colors duration-150 ease-out
+           hover:text-neutral-900 hover:bg-neutral-900/5;
   }
 
-  /* Card styles */
   .card {
-    @apply bg-white rounded-xl border border-neutral-200 
-           shadow-soft transition-all duration-300;
+    @apply bg-paper rounded-2xl border border-neutral-900/10;
   }
 
   .card-hover {
-    @apply hover:border-neutral-300 hover:shadow-medium;
+    @apply transition-colors duration-150 hover:border-neutral-900/20;
   }
 
-  /* Glass effect - subtle for light theme */
-  .glass {
-    @apply bg-white/80 backdrop-blur-xl border border-neutral-200/50;
+  /* A sheet of paper: the resume surface */
+  .sheet {
+    @apply bg-white rounded-md shadow-sheet border border-neutral-900/5;
   }
 
-  /* Section spacing */
-  .section {
-    @apply py-16 md:py-24 lg:py-32;
+  .field {
+    @apply w-full rounded-lg border border-neutral-900/15 bg-white px-3.5 py-2.5 text-sm text-neutral-900
+           placeholder:text-neutral-400 transition-colors duration-150
+           focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15;
+  }
+
+  .label {
+    @apply block text-sm font-medium text-neutral-800 mb-1.5;
+  }
+
+  .eyebrow {
+    @apply text-sm font-medium text-primary-600;
   }
 
   .container-premium {
-    @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
+    @apply max-w-6xl mx-auto px-5 sm:px-8;
   }
+
+  .section {
+    @apply py-20 md:py-28;
+  }
+
+  /* Signature: a highlighter swipe behind ink text */
+  .hl {
+    background-image: linear-gradient(100deg, transparent 0.2em, #FFFB08 0.3em, #FFFB08 calc(100% - 0.3em), transparent calc(100% - 0.2em));
+    background-size: 100% 72%;
+    background-position: 0 70%;
+    background-repeat: no-repeat;
+    padding: 0 0.15em;
+    margin: 0 -0.05em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    @apply text-neutral-900;
+  }
+
+  .hl-missing {
+    @apply underline decoration-error-400 decoration-wavy decoration-1 underline-offset-4;
+  }
+
+  /* The highlighter draws across the word, left to right, once the parent is in view.
+     --d sets the stagger per mark. */
+  .hl-draw {
+    background-size: 0% 72%;
+    transition: background-size 520ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--d, 0ms);
+  }
+  .is-in .hl-draw,
+  .hl-draw.is-in {
+    background-size: 100% 72%;
+  }
+
+  /* Wavy underline for missing terms fades in after the marks */
+  .miss-draw {
+    text-decoration-color: transparent;
+    transition: text-decoration-color 300ms ease-out var(--d, 0ms);
+  }
+  .is-in .miss-draw {
+    text-decoration-color: theme('colors.error.400');
+  }
+
+  /* Section reveal: a short fade and rise, once */
+  .reveal {
+    opacity: 0;
+    transform: translateY(12px);
+    transition: opacity 560ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--d, 0ms),
+      transform 560ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--d, 0ms);
+  }
+  .is-in .reveal,
+  .reveal.is-in {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* Step-in for list items like checks */
+  .tick {
+    opacity: 0;
+    transform: translateX(-4px);
+    transition: opacity 300ms ease-out var(--d, 0ms), transform 300ms ease-out var(--d, 0ms);
+  }
+  .is-in .tick {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl-draw { background-size: 100% 72%; }
+  .miss-draw { text-decoration-color: theme('colors.error.400'); }
+  .reveal, .tick { opacity: 1; transform: none; }
 }
 
 @layer utilities {
-  /* Text gradients */
-  .text-gradient {
-    @apply bg-gradient-to-r from-primary-500 to-primary-600 bg-clip-text text-transparent;
-  }
-
-  /* Subtle glow effects */
-  .glow-primary {
-    box-shadow: 0 0 40px -12px rgba(72, 122, 145, 0.4);
-  }
-
-  /* Animation utilities */
-  .animate-fade-in {
-    animation: fadeIn 0.5s ease-out forwards;
-  }
-
-  .animate-slide-up {
-    animation: slideUp 0.5s ease-out forwards;
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom scrollbar - minimal for light theme */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -145,13 +209,120 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-neutral-300 rounded-full;
+  background: rgba(9, 50, 74, 0.18);
+  border-radius: 8px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-neutral-400;
+  background: rgba(9, 50, 74, 0.3);
 }
 
-::selection {
-  @apply bg-primary-100 text-primary-900;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Interaction motion ---------- */
+
+@layer components {
+  /* Loading to success: the button settles on the accent for a moment */
+  .btn-primary.is-done {
+    @apply bg-primary-500 hover:bg-primary-500;
+  }
+  .btn-secondary.is-done {
+    @apply text-primary-600 border-primary-500/40;
+  }
+
+  /* Items that arrive on mount, like AI results. --d staggers them. */
+  .rise {
+    animation: rise 420ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--d, 0ms) both;
+  }
+
+  /* A check mark that draws itself */
+  .tick-draw {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 24;
+    animation: tick-draw 360ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--d, 80ms) forwards;
+  }
+
+  /* Caret at the end of text that is still arriving */
+  .stream-caret {
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin: 0 1px -0.15em;
+    border-radius: 1px;
+    background: theme('colors.primary.500');
+    animation: caret 900ms steps(1) infinite;
+  }
+
+  /* A light sweep across text and placeholder lines while the AI works */
+  .shimmer-text {
+    background: linear-gradient(90deg, theme('colors.neutral.500') 0%, theme('colors.neutral.500') 40%, theme('colors.primary.500') 50%, theme('colors.neutral.500') 60%, theme('colors.neutral.500') 100%);
+    background-size: 250% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: shimmer 1.8s linear infinite;
+  }
+  .shimmer-line {
+    background: linear-gradient(90deg, rgba(9, 50, 74, 0.06) 0%, rgba(9, 50, 74, 0.06) 40%, rgba(27, 111, 129, 0.16) 50%, rgba(9, 50, 74, 0.06) 60%, rgba(9, 50, 74, 0.06) 100%);
+    background-size: 250% 100%;
+    animation: shimmer 1.8s linear infinite;
+  }
+
+  /* Drop zone outline: marching dashes while a file is held over it */
+  .drop-ants {
+    stroke-dasharray: 6 6;
+  }
+  .is-dragging .drop-ants {
+    animation: ants 600ms linear infinite;
+  }
+
+  /* A scan line that runs down the file preview while it is read */
+  .scan-line {
+    animation: scan 1.1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  .shake {
+    animation: shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  }
+
+  .land {
+    animation: land 520ms cubic-bezier(0.3, 1.25, 0.5, 1) both;
+  }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes tick-draw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes caret {
+  50% { opacity: 0; }
+}
+@keyframes shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -150% 0; }
+}
+@keyframes ants {
+  to { stroke-dashoffset: -12; }
+}
+@keyframes scan {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(84px); opacity: 0; }
+}
+@keyframes shake {
+  20%, 60% { transform: translateX(-4px); }
+  40%, 80% { transform: translateX(4px); }
+}
+@keyframes land {
+  from { opacity: 0; transform: translateY(-20px) rotate(-6deg) scale(0.96); }
+  to { opacity: 1; transform: none; }
 }

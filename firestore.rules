@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Each signed-in user can read and write only their own data under users/{uid}:
+// resumes, applications (tracker) and coverLetters. Nothing else is readable.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}

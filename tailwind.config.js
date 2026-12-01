@@ -1,162 +1,149 @@
 /** @type {import('tailwindcss').Config} */
+
+// TalentScore palette
+// Picket Fence #F3F2EA  paper, page background
+// Fennec Fox   #DAD7C8  raised paper, dividers
+// Halite Blue  #09324A  ink, text, primary action
+// Billabong    #1B6F81  accent
+// Cassiopeia   #AED0C9  soft accent fills
+// Banana King  #FFFB08  highlighter, only as a mark behind ink text
+
 export default {
-  content: [
-    "./src/**/*.{js,ts,jsx,tsx}",
-  ],
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        display: ['Inter', 'system-ui', 'sans-serif'],
-        mono: ['JetBrains Mono', 'monospace'],
+        sans: ['"Instrument Sans"', 'system-ui', 'sans-serif'],
+        display: ['"Instrument Serif"', 'Georgia', 'serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
       colors: {
-        // Light theme neutral scale
+        // Paper to ink. Surfaces, borders and text all come from here.
         neutral: {
-          50: '#FAFAFA',     // Lightest - main background
-          100: '#F5F5F5',    // Card backgrounds
-          200: '#EBEBEB',    // Borders light
-          300: '#E0E0E0',    // Borders
-          400: '#BDBDBD',    // Disabled
-          500: '#9E9E9E',    // Muted text
-          600: '#757575',    // Secondary text
-          700: '#616161',    // Body text
-          800: '#424242',    // Strong text
-          900: '#212121',    // Headings
-          950: '#121212',    // Darkest
+          50: '#F3F2EA',
+          100: '#ECEAE0',
+          200: '#DAD7C8',
+          300: '#C8C5B5',
+          400: '#999C95',
+          500: '#5E6C73',
+          600: '#46596A',
+          700: '#2C4658',
+          800: '#173A50',
+          900: '#09324A',
+          950: '#05223A',
         },
-        // Primary - Teal Blue from palette #487A91
+        paper: '#FBFAF5',
+        ink: '#09324A',
+        // Billabong accent
         primary: {
-          50: '#EDF4F7',
-          100: '#D1E3EB',
-          200: '#A8C9D6',
-          300: '#7CAFC0',
-          400: '#5A93A8',
-          500: '#487A91',    // Main primary color
-          600: '#3D6477',
-          700: '#31525E',
-          800: '#263F48',
-          900: '#1A2C32',
-          950: '#0F1A1D',
+          50: '#E9F2F2',
+          100: '#D3E6E3',
+          200: '#AED0C9',
+          300: '#82B5B2',
+          400: '#4A8F9C',
+          500: '#1B6F81',
+          600: '#165E6E',
+          700: '#124C5A',
+          800: '#0E3C48',
+          900: '#0A2E38',
+          950: '#061E26',
         },
-        // Secondary - Dark Teal #1D4F6A
-        secondary: {
-          50: '#E8F1F5',
-          100: '#C5DBE5',
-          200: '#9BC1D2',
-          300: '#71A7BF',
-          400: '#4D8DAA',
-          500: '#1D4F6A',    // Main secondary color
-          600: '#194558',
-          700: '#143947',
-          800: '#0F2C37',
-          900: '#0A1F27',
-          950: '#051217',
+        // Cassiopeia, soft fills for matched items
+        mist: {
+          DEFAULT: '#AED0C9',
+          light: '#D7E8E4',
+          dark: '#6FA39A',
         },
-        // Tertiary - Warm Beige #BAA286
+        // Fennec Fox stone, kept under the old name so existing classes resolve
         tertiary: {
-          50: '#FAF7F2',
-          100: '#F2EBDF',
-          200: '#E8DCC4',
-          300: '#D9C8A8',
-          400: '#CAB58E',
-          500: '#BAA286',    // Main tertiary color
-          600: '#9E886B',
-          700: '#826E56',
-          800: '#665541',
-          900: '#4A3D2F',
-          950: '#2E261D',
+          50: '#F8F7F1',
+          100: '#EFEDE4',
+          200: '#E4E1D4',
+          300: '#DAD7C8',
+          400: '#C4C0AE',
+          500: '#A8A38D',
+          600: '#837E69',
+          700: '#655F4E',
+          800: '#4A4639',
+          900: '#312E26',
+          950: '#1E1C17',
         },
-        // Success - Soft green
+        highlight: {
+          DEFAULT: '#FFFB08',
+          soft: '#FFFC8A',
+        },
+        // Derived from Cassiopeia: passed checks and good states stay inside the palette
         success: {
-          50: '#F0F9F4',
-          100: '#D1F0DB',
-          200: '#A8E0BD',
-          300: '#78CF9A',
-          400: '#4BB87D',
-          500: '#2F9A62',
-          600: '#247A4D',
-          700: '#1B5C3A',
-          800: '#13402A',
-          900: '#0B2619',
+          50: '#EEF6F4',
+          100: '#D7E8E4',
+          200: '#AED0C9',
+          300: '#86B8AE',
+          400: '#5FA094',
+          500: '#3B8475',
+          600: '#2E6B60',
+          700: '#24534B',
+          800: '#1A3D37',
+          900: '#112925',
         },
-        // Error - Soft rose
+        // Muted terracotta: the one hue outside the palette, kept so missing items and errors read as problems
         error: {
-          50: '#FDF2F2',
-          100: '#F9D8D8',
-          200: '#F4B8B8',
-          300: '#EC8F8F',
-          400: '#E25E5E',
-          500: '#D64545',
-          600: '#B93636',
-          700: '#962C2C',
-          800: '#702121',
-          900: '#4A1616',
+          50: '#F8EFEC',
+          100: '#F0DAD3',
+          200: '#E2B5A8',
+          300: '#D08C7A',
+          400: '#BC6650',
+          500: '#A64B35',
+          600: '#8A3C2A',
+          700: '#6D2F21',
+          800: '#512319',
+          900: '#371811',
         },
-        // Warning - Soft amber
+        // Derived from Fennec Fox
         warning: {
-          50: '#FFFBEB',
-          100: '#FEF3C7',
-          200: '#FDE68A',
-          300: '#FCD34D',
-          400: '#FBBF24',
-          500: '#F59E0B',
-          600: '#D97706',
-          700: '#B45309',
-          800: '#92400E',
-          900: '#78350F',
+          50: '#F8F7F1',
+          100: '#EFEDE4',
+          200: '#E4E1D4',
+          300: '#DAD7C8',
+          400: '#BDB79C',
+          500: '#9C9576',
+          600: '#7C765B',
+          700: '#5E5945',
+          800: '#433F31',
+          900: '#2B2920',
         },
-        // Legacy aliases for backward compatibility during transition
-        wallet: {
-          bg: '#FAFAFA',
-          card: '#FFFFFF',
-          purple: '#487A91',
-          yellow: '#BAA286',
-          cream: '#F5F5F5',
-          dark: '#212121',
-          text: '#212121',
-          muted: '#757575',
-        }
       },
       borderRadius: {
-        'sm': '6px',
-        'DEFAULT': '8px',
-        'md': '12px',
-        'lg': '16px',
-        'xl': '20px',
-        '2xl': '24px',
-        '3xl': '32px',
+        sm: '4px',
+        DEFAULT: '6px',
+        md: '8px',
+        lg: '10px',
+        xl: '12px',
+        '2xl': '16px',
+        '3xl': '20px',
       },
       boxShadow: {
-        'soft': '0 1px 3px -1px rgba(0, 0, 0, 0.06), 0 2px 6px -2px rgba(0, 0, 0, 0.04)',
-        'medium': '0 4px 12px -4px rgba(0, 0, 0, 0.08), 0 2px 8px -2px rgba(0, 0, 0, 0.04)',
-        'strong': '0 8px 24px -8px rgba(0, 0, 0, 0.12), 0 4px 12px -4px rgba(0, 0, 0, 0.06)',
-        'glow': '0 0 20px -4px rgba(72, 122, 145, 0.3)',
+        soft: '0 1px 2px rgba(9, 50, 74, 0.05)',
+        medium: '0 2px 8px -2px rgba(9, 50, 74, 0.08), 0 1px 2px rgba(9, 50, 74, 0.04)',
+        strong: '0 12px 32px -12px rgba(9, 50, 74, 0.18), 0 2px 6px rgba(9, 50, 74, 0.05)',
+        sheet: '0 1px 0 rgba(9, 50, 74, 0.04), 0 18px 40px -20px rgba(9, 50, 74, 0.25)',
+      },
+      transitionTimingFunction: {
+        out: 'cubic-bezier(0.2, 0.7, 0.2, 1)',
       },
       animation: {
-        'fade-in': 'fadeIn 0.5s ease-out',
-        'slide-up': 'slideUp 0.5s ease-out',
-        'pulse-soft': 'pulseSoft 2s ease-in-out infinite',
+        'fade-in': 'fadeIn 240ms cubic-bezier(0.2, 0.7, 0.2, 1) both',
       },
       keyframes: {
+        loadbar: {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(300%)' },
+        },
         fadeIn: {
-          '0%': { opacity: '0', transform: 'translateY(8px)' },
+          '0%': { opacity: '0', transform: 'translateY(4px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
-        },
-        slideUp: {
-          '0%': { opacity: '0', transform: 'translateY(16px)' },
-          '100%': { opacity: '1', transform: 'translateY(0)' },
-        },
-        pulseSoft: {
-          '0%, 100%': { opacity: '1' },
-          '50%': { opacity: '0.8' },
         },
       },
-      spacing: {
-        '18': '4.5rem',
-        '22': '5.5rem',
-      }
     },
   },
   plugins: [],
-}
+};

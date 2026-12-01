@@ -5,6 +5,7 @@ import {
   deleteDoc, 
   doc, 
   updateDoc,
+  deleteField,
   query,
   orderBy,
   serverTimestamp,
@@ -38,6 +39,7 @@ export interface SkillEntry {
 export interface ProjectEntry {
   id: string;
   name: string;
+  link?: string;
   startDate: string;
   endDate: string;
   associatedExperience: string;
@@ -93,8 +95,12 @@ export const updateResume = async (
   data: Partial<ResumeData>
 ): Promise<void> => {
   const docRef = doc(db, 'users', userId, 'resumes', resumeId);
+  const { id: _id, createdAt: _c, ...fields } = data;
+  void _id; void _c;
   await updateDoc(docRef, {
-    ...data,
+    ...fields,
+    // Clean up the stale "id" field older saves wrote into the document
+    id: deleteField(),
     updatedAt: serverTimestamp()
   });
 };
@@ -103,8 +109,9 @@ export const getResumes = async (userId: string): Promise<ResumeData[]> => {
   const q = query(getUserCollection(userId), orderBy('updatedAt', 'desc'));
   const snapshot = await getDocs(q);
   return snapshot.docs.map(doc => ({
+    ...doc.data(),
+    // after the spread: older documents stored a stale "id" field that must not win
     id: doc.id,
-    ...doc.data()
   } as ResumeData));
 };
 
@@ -113,8 +120,8 @@ export const getResume = async (userId: string, resumeId: string): Promise<Resum
   const snapshot = await getDoc(docRef);
   if (!snapshot.exists()) return null;
   return {
+    ...snapshot.data(),
     id: snapshot.id,
-    ...snapshot.data()
   } as ResumeData;
 };
 

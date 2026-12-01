@@ -1,13 +1,17 @@
-import { useState, useRef, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { 
-  LayoutTemplate, FileText, User, Briefcase, GraduationCap, 
-  Wrench, Download, X, Plus, Save,
-  ChevronRight, Check, Sparkles, ArrowLeft, Lock
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import {
+  LayoutTemplate, FileText, Briefcase, GraduationCap, Wrench, Download, X, Plus, Save,
+  ChevronRight, Check, ArrowLeft, Upload, FileSearch, GripVertical,
 } from 'lucide-react';
-import html2pdf from 'html2pdf.js';
 import { useAuth } from '../firebase/AuthContext';
-import { saveResume } from '../firebase/resumeService';
+import { saveResume, updateResume, type ResumeData as SavedResume } from '../firebase/resumeService';
+import { PageHeader, Segmented, Spinner, Modal } from '../components/ui';
+import { ActionButton } from '../components/motion-ui';
+import { canUse } from '../data/features';
+import { useToast } from '../components/Toast';
+import { extractResumeText } from '../utils/extract';
+import { aiParseResume } from '../utils/ai';
+import { parsedToResume, resumeToText } from '../utils/resumeText';
 
 interface ResumeData {
   fullName: string;
@@ -92,130 +96,239 @@ const templates = [
   {
     id: 'modern',
     name: 'Modern Professional',
-    description: 'Clean two-column layout with accent sidebar. ATS-friendly with visual appeal.',
-    color: 'bg-primary-500',
-    preview: 'modern'
+    description: 'Bold name, teal section titles and a rule under the header. Confident without leaving the page to chance.',
+    traits: ['Sans serif', 'Teal accents', 'Links on the right'],
+    bestFor: 'Product, design, marketing',
   },
   {
     id: 'classic',
     name: 'Classic Executive',
-    description: 'Traditional single-column format. Timeless and universally accepted.',
-    color: 'bg-neutral-700',
-    preview: 'classic'
+    description: 'Centered header, Georgia serif and ruled section titles. Reads like a printed CV.',
+    traits: ['Serif', 'Centered header', 'Ruled sections'],
+    bestFor: 'Finance, law, senior roles',
   },
   {
     id: 'minimal',
     name: 'Minimal Clean',
-    description: 'Whitespace-focused design. Emphasizes content over style.',
-    color: 'bg-success-500',
-    preview: 'minimal'
+    description: 'A light name, no color and generous space. Lets strong content carry the page.',
+    traits: ['Light weight', 'No color', 'Open spacing'],
+    bestFor: 'Creative roles, short resumes',
   },
   {
     id: 'technical',
     name: 'Technical Skills',
-    description: 'Skills-forward layout optimized for tech roles.',
-    color: 'bg-warning-500',
-    preview: 'technical'
-  }
+    description: 'Monospace type and an accent bar on the header. Feels at home next to a GitHub profile.',
+    traits: ['Monospace', 'Accent bar', 'Dense'],
+    bestFor: 'Engineering, data, IT',
+  },
 ];
 
-// Template Preview Miniature Component
-function TemplatePreview({ templateId }: { templateId: string }): React.ReactElement {
-  const renderModernPreview = () => (
-    <svg viewBox="0 0 160 224" className="w-full h-full">
-      <rect width="160" height="224" fill="white"/>
-      <rect x="0" y="0" width="50" height="224" fill="#3b82f6"/>
-      <rect x="60" y="16" width="90" height="12" rx="2" fill="#1f2937"/>
-      <rect x="60" y="32" width="70" height="8" rx="2" fill="#3b82f6"/>
-      <rect x="60" y="48" width="50" height="4" rx="1" fill="#6b7280"/>
-      <rect x="60" y="56" width="40" height="4" rx="1" fill="#6b7280"/>
-      <rect x="60" y="80" width="80" height="6" rx="1" fill="#3b82f6"/>
-      <rect x="60" y="92" width="90" height="4" rx="1" fill="#4b5563"/>
-      <rect x="60" y="100" width="85" height="4" rx="1" fill="#4b5563"/>
-      <rect x="60" y="108" width="70" height="4" rx="1" fill="#4b5563"/>
-      <rect x="60" y="128" width="80" height="6" rx="1" fill="#3b82f6"/>
-      <rect x="60" y="140" width="90" height="4" rx="1" fill="#374151"/>
-      <rect x="60" y="148" width="60" height="3" rx="1" fill="#6b7280"/>
-      <rect x="10" y="16" width="30" height="6" rx="1" fill="white" opacity="0.3"/>
-      <rect x="10" y="80" width="30" height="6" rx="1" fill="white" opacity="0.3"/>
-      <rect x="10" y="92" width="25" height="3" rx="1" fill="white" opacity="0.5"/>
-      <rect x="10" y="100" width="28" height="3" rx="1" fill="white" opacity="0.5"/>
-      <rect x="10" y="128" width="30" height="6" rx="1" fill="white" opacity="0.3"/>
-    </svg>
-  );
+const DEFAULT_ORDER: SectionOrderItem[] = [
+  { id: 'summary', label: 'Summary', icon: FileText },
+  { id: 'experience', label: 'Experience', icon: Briefcase },
+  { id: 'education', label: 'Education', icon: GraduationCap },
+  { id: 'skills', label: 'Skills', icon: Wrench },
+  { id: 'projects', label: 'Projects', icon: LayoutTemplate },
+  { id: 'certifications', label: 'Certifications', icon: Check },
+];
 
-  const renderClassicPreview = () => (
-    <svg viewBox="0 0 160 224" className="w-full h-full">
-      <rect width="160" height="224" fill="white"/>
-      <rect x="16" y="60" width="128" height="2" fill="#1f2937"/>
-      <rect x="40" y="20" width="80" height="14" rx="2" fill="#1f2937"/>
-      <rect x="30" y="42" width="30" height="4" rx="1" fill="#4b5563"/>
-      <rect x="70" y="42" width="30" height="4" rx="1" fill="#4b5563"/>
-      <rect x="110" y="42" width="20" height="4" rx="1" fill="#4b5563"/>
-      <rect x="16" y="76" width="60" height="6" rx="1" fill="#1f2937"/>
-      <rect x="16" y="88" width="128" height="1" fill="#9ca3af"/>
-      <rect x="16" y="96" width="120" height="4" rx="1" fill="#4b5563"/>
-      <rect x="16" y="104" width="110" height="4" rx="1" fill="#4b5563"/>
-      <rect x="16" y="112" width="115" height="4" rx="1" fill="#4b5563"/>
-      <rect x="16" y="132" width="80" height="6" rx="1" fill="#1f2937"/>
-      <rect x="16" y="144" width="128" height="1" fill="#9ca3af"/>
-      <rect x="16" y="152" width="90" height="4" rx="1" fill="#374151"/>
-      <rect x="110" y="152" width="34" height="4" rx="1" fill="#6b7280"/>
-      <rect x="16" y="160" width="70" height="4" rx="1" fill="#4b5563"/>
-      <rect x="16" y="168" width="120" height="3" rx="1" fill="#6b7280"/>
-      <rect x="16" y="176" width="115" height="3" rx="1" fill="#6b7280"/>
-    </svg>
-  );
+/** A saved section order (ids) mapped back to the builder sections, falling back to the default */
+const orderFrom = (ids?: string[]) => {
+  if (!ids?.length) return DEFAULT_ORDER;
+  const out = ids.map((id) => DEFAULT_ORDER.find((s) => s.id === id)).filter(Boolean) as SectionOrderItem[];
+  return out.length === DEFAULT_ORDER.length ? out : DEFAULT_ORDER;
+};
 
-  const renderMinimalPreview = () => (
-    <svg viewBox="0 0 160 224" className="w-full h-full">
-      <rect width="160" height="224" fill="white"/>
-      <rect x="20" y="24" width="100" height="12" rx="2" fill="#1f2937"/>
-      <rect x="20" y="44" width="80" height="8" rx="2" fill="#6b7280"/>
-      <rect x="20" y="64" width="40" height="4" rx="1" fill="#9ca3af"/>
-      <rect x="70" y="64" width="40" height="4" rx="1" fill="#9ca3af"/>
-      <rect x="20" y="92" width="120" height="4" rx="1" fill="#4b5563"/>
-      <rect x="20" y="100" width="120" height="4" rx="1" fill="#4b5563"/>
-      <rect x="20" y="108" width="100" height="4" rx="1" fill="#4b5563"/>
-      <rect x="20" y="132" width="50" height="5" rx="1" fill="#9ca3af"/>
-      <rect x="20" y="148" width="80" height="5" rx="1" fill="#374151"/>
-      <rect x="110" y="148" width="30" height="5" rx="1" fill="#9ca3af"/>
-      <rect x="20" y="158" width="50" height="4" rx="1" fill="#6b7280"/>
-      <rect x="20" y="166" width="120" height="3" rx="1" fill="#4b5563"/>
-    </svg>
-  );
+/** A fictional resume used to show what each layout looks like when it is filled in */
+const SAMPLE_RESUME: ResumeData = {
+  fullName: 'John Doe',
+  professionalTitle: 'Senior Product Manager',
+  email: 'john.doe@example.com',
+  phone: '+212 612 345 678',
+  location: 'Casablanca',
+  website: 'johndoe.com',
+  linkedin: 'linkedin.com/in/johndoe',
+  summary:
+    'Product manager with 7 years in fintech and marketplaces. I turn research and data into roadmaps engineers trust, and I like shipping small and often.',
+  experience: [
+    {
+      id: 's1',
+      company: 'Atlas Pay',
+      role: 'Senior Product Manager',
+      startDate: '2021',
+      endDate: 'Present',
+      bullets: [
+        'Led the checkout redesign across web and mobile, lifting conversion by 18% in two quarters',
+        'Set up weekly experiment reviews with design and data, running 40+ A/B tests a year',
+        'Grew the payments team from 4 to 11 engineers and wrote the hiring scorecards',
+      ],
+    },
+    {
+      id: 's2',
+      company: 'Souk Market',
+      role: 'Product Manager',
+      startDate: '2018',
+      endDate: '2021',
+      bullets: [
+        'Launched seller analytics used by 12,000 merchants within six months',
+        'Cut support tickets by 30% by rebuilding onboarding around the top five questions',
+      ],
+    },
+  ],
+  education: [
+    { id: 'e1', school: 'Mohammed V University', degree: 'MSc Computer Science', graduationDate: '2017', description: '' },
+  ],
+  skills: ['Roadmapping', 'A/B testing', 'SQL', 'Figma', 'User research', 'Jira', 'Stakeholder management', 'Pricing'].map((name, i) => ({ id: `k${i}`, name })),
+  projects: [
+    {
+      id: 'p1',
+      name: 'Open Banking Toolkit',
+      link: '',
+      startDate: '2023',
+      endDate: '',
+      associatedExperience: '',
+      description: 'Internal toolkit that cut partner integration time from six weeks to ten days.',
+    },
+  ],
+  certifications: [{ id: 'c1', name: 'Pragmatic Institute PMC III', dateAcquired: '2022', description: '' }],
+};
 
-  const renderTechnicalPreview = () => (
-    <svg viewBox="0 0 160 224" className="w-full h-full">
-      <rect width="160" height="224" fill="white"/>
-      <rect x="12" y="16" width="4" height="40" fill="#f59e0b"/>
-      <rect x="24" y="20" width="80" height="12" rx="2" fill="#1f2937"/>
-      <rect x="24" y="38" width="70" height="8" rx="2" fill="#4b5563"/>
-      <rect x="24" y="52" width="40" height="4" rx="1" fill="#6b7280"/>
-      <rect x="70" y="52" width="50" height="4" rx="1" fill="#6b7280"/>
-      <rect x="24" y="80" width="80" height="6" rx="1" fill="#1f2937"/>
-      <rect x="24" y="88" width="120" height="2" fill="#f59e0b"/>
-      <rect x="24" y="100" width="120" height="4" rx="1" fill="#374151"/>
-      <rect x="24" y="124" width="100" height="6" rx="1" fill="#1f2937"/>
-      <rect x="24" y="132" width="120" height="2" fill="#f59e0b"/>
-      <rect x="24" y="144" width="60" height="4" rx="1" fill="#374151"/>
-      <rect x="90" y="144" width="50" height="4" rx="1" fill="#6b7280"/>
-      <rect x="24" y="152" width="4" height="4" fill="#f59e0b"/>
-      <rect x="32" y="152" width="50" height="4" rx="1" fill="#4b5563"/>
-      <rect x="24" y="160" width="110" height="3" rx="1" fill="#6b7280"/>
-    </svg>
-  );
+/**
+  The real template, rendered at full width and scaled to fit its card.
+  While the card is hovered the page scrolls slowly so the whole layout can be seen.
+*/
+export function LivePage({ template, data, playing, order }: { template: string; data: ResumeData; playing: boolean; order?: string[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.5);
+  const [travel, setTravel] = useState(0);
 
-  const previews: Record<string, () => React.ReactElement> = {
-    modern: renderModernPreview,
-    classic: renderClassicPreview,
-    minimal: renderMinimalPreview,
-    technical: renderTechnicalPreview
-  };
+  useLayoutEffect(() => {
+    const el = box.current;
+    const pg = page.current;
+    if (!el || !pg) return;
+    const measure = () => {
+      const sc = el.clientWidth / 800;
+      setScale(sc);
+      setTravel(Math.max(0, pg.offsetHeight * sc - el.clientHeight));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(pg);
+    return () => ro.disconnect();
+  }, []);
 
   return (
-    <div className="w-20 h-28 rounded-lg shadow-soft overflow-hidden bg-white border border-neutral-200 shrink-0">
-      {previews[templateId]?.() || renderModernPreview()}
+    <div ref={box} className="relative h-full overflow-hidden">
+      <div
+        style={{
+          transform: `translateY(${playing ? -travel : 0}px)`,
+          transition: `transform ${playing ? Math.max(1400, travel * 10) : 700}ms cubic-bezier(0.45, 0, 0.25, 1) ${playing ? 250 : 0}ms`,
+        }}
+      >
+        <div ref={page} inert style={{ width: 800, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
+          <ResumePreview template={template} data={data} sectionOrder={orderFrom(order)} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TemplatePicker({
+  draft,
+  onPick,
+  onContinue,
+}: {
+  draft: ResumeData | null;
+  onPick: (id: string) => void;
+  onContinue: () => void;
+}) {
+  const [active, setActive] = useState<string | null>(null);
+  const [source, setSource] = useState<'sample' | 'draft'>('sample');
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setReady(true)));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  const data = source === 'draft' && draft ? draft : SAMPLE_RESUME;
+
+  return (
+    <div className="container-premium pb-24">
+      <PageHeader
+        title="Resume builder"
+        description="Pick a layout, fill it in or import the resume you already have, and export a PDF. Every template is a single text layer that ATS parsers can read."
+        actions={
+          draft ? (
+            <button onClick={onContinue} className="btn-secondary h-10">
+              Continue draft{draft.fullName ? `: ${draft.fullName}` : ''}
+            </button>
+          ) : undefined
+        }
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <p className="text-sm text-neutral-500">Hover a layout to see the whole page</p>
+        {draft && (
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-neutral-500">Preview with</span>
+            <Segmented
+              value={source}
+              onChange={setSource}
+              options={[
+                { value: 'sample', label: 'Sample' },
+                { value: 'draft', label: 'My draft' },
+              ]}
+            />
+          </div>
+        )}
+      </div>
+
+      <ul className={`grid grid-cols-1 md:grid-cols-2 gap-6 ${ready ? 'is-in' : ''}`}>
+        {templates.map((t, i) => (
+          <li key={t.id} className="reveal" style={{ '--d': `${i * 90}ms` } as React.CSSProperties}>
+            <button
+              onClick={() => onPick(t.id)}
+              onMouseEnter={() => setActive(t.id)}
+              onMouseLeave={() => setActive((a) => (a === t.id ? null : a))}
+              onFocus={() => setActive(t.id)}
+              onBlur={() => setActive((a) => (a === t.id ? null : a))}
+              className="group w-full h-full text-left rounded-2xl border border-neutral-900/10 bg-paper p-3 flex flex-col transition-[border-color,box-shadow] duration-200 hover:border-neutral-900/20 hover:shadow-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40"
+            >
+              {/* The page bleeds off the bottom of its tray, like a sheet half out of a folder */}
+              <div className="relative h-[320px] sm:h-[400px] rounded-xl bg-neutral-100 overflow-hidden px-8 pt-8 sm:px-12 sm:pt-10">
+                <div className="h-full rounded-t-[4px] bg-white shadow-sheet transition-transform duration-500 ease-out group-hover:-translate-y-1.5">
+                  <LivePage template={t.id} data={data} playing={active === t.id} />
+                </div>
+                <span className="absolute top-3 right-3 font-mono text-[11px] text-neutral-400 tabular">{String(i + 1).padStart(2, '0')}</span>
+              </div>
+
+              <div className="flex-1 flex flex-col px-3 pt-5 pb-2">
+                <p className="text-[17px] font-medium text-neutral-900">{t.name}</p>
+                <p className="mt-1 text-[15px] text-neutral-600">{t.description}</p>
+                <ul className="mt-4 flex flex-wrap gap-1.5">
+                  {t.traits.map((tr) => (
+                    <li key={tr} className="inline-flex h-6 items-center rounded-md bg-neutral-900/[0.05] px-2 text-xs text-neutral-700">
+                      {tr}
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-auto pt-5">
+                  <div className="pt-4 border-t border-neutral-900/10 flex items-center justify-between gap-4">
+                    <span className="text-sm text-neutral-500 truncate">
+                      Best for <span className="text-neutral-800">{t.bestFor}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-sm font-medium text-neutral-900 shrink-0">
+                      Use this layout
+                      <ChevronRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" strokeWidth={1.5} />
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -225,19 +338,40 @@ export default function Templates() {
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
   const [resumeData, setResumeData] = useState<ResumeData>(initialResumeData);
   const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit');
+  const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [sectionOrder, setSectionOrder] = useState<SectionOrderItem[]>([
-    { id: 'summary', label: 'Professional Summary', icon: FileText },
-    { id: 'experience', label: 'Work Experience', icon: Briefcase },
-    { id: 'education', label: 'Education', icon: GraduationCap },
-    { id: 'skills', label: 'Skills', icon: Wrench },
-    { id: 'projects', label: 'Projects', icon: LayoutTemplate },
-    { id: 'certifications', label: 'Certifications', icon: Check },
-  ]);
+  const [sectionOrder, setSectionOrder] = useState<SectionOrderItem[]>(DEFAULT_ORDER);
   const [draggedItem, setDraggedItem] = useState<SectionType | null>(null);
   const [dragOverItem, setDragOverItem] = useState<SectionType | null>(null);
   const [savingResume, setSavingResume] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  // The saved resume being edited. Saving again updates it instead of adding a copy.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const pendingAction = useRef<'save' | 'download' | null>(null);
+  const restored = useRef(false);
+  const [importing, setImporting] = useState(false);
+  const { showToast } = useToast();
+
+  // Fill the form from an existing resume: text is read in the browser, one AI call structures it
+  const handleImport = async (file: File) => {
+    setImporting(true);
+    try {
+      const text = await extractResumeText(file);
+      const parsed = await aiParseResume(text);
+      setResumeData((prev) => parsedToResume(parsed, prev as unknown as SavedResume) as unknown as ResumeData);
+      showToast('Resume imported. Check each section before exporting', 'success');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not import that file', 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleScore = () => {
+    sessionStorage.setItem('ts_prefill_resume', resumeToText(resumeData as unknown as SavedResume));
+    window.history.pushState({}, '', '/analyze');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
 
   const handleDragStart = (sectionId: SectionType) => {
     setDraggedItem(sectionId);
@@ -283,6 +417,26 @@ export default function Templates() {
 
   // Restore resume data from localStorage after login
   useEffect(() => {
+    // Once only: React runs effects twice in development
+    if (restored.current) return;
+    restored.current = true;
+
+    // A tailored version sent from the results: structure it into the form, as a new resume
+    const tailored = sessionStorage.getItem('ts_tailored_text');
+    if (tailored) {
+      sessionStorage.removeItem('ts_tailored_text');
+      setSelectedTemplate('modern');
+      setImporting(true);
+      aiParseResume(tailored)
+        .then((parsed) => {
+          setResumeData(parsedToResume(parsed, initialResumeData as unknown as SavedResume) as unknown as ResumeData);
+          showToast('Tailored resume loaded. Check it, then save it as a new resume', 'success');
+        })
+        .catch((e) => showToast(e instanceof Error ? e.message : 'Could not load the tailored resume', 'error'))
+        .finally(() => setImporting(false));
+      return;
+    }
+
     // Check for edit resume data from MyResumes page first
     const editResumeData = localStorage.getItem('editResumeData');
     
@@ -298,8 +452,10 @@ export default function Templates() {
           setSectionOrder(newOrder);
         }
       }
+      setEditingId(localStorage.getItem('editResumeId') || parsed.id || null);
       // Clear the edit data so it doesn't reload on refresh
       localStorage.removeItem('editResumeData');
+      localStorage.removeItem('editResumeId');
       return;
     }
     
@@ -311,13 +467,25 @@ export default function Templates() {
       setSelectedTemplate(savedTemplate);
       localStorage.removeItem('pendingResumeData');
       localStorage.removeItem('pendingResumeTemplate');
-      // Auto-download after restore if authenticated
-      setTimeout(() => {
-        if (isAuthenticated && resumeRef.current) {
-          downloadResume();
-        }
-      }, 500);
+      // Save or PDF was asked for before signing in: finish it once sign-in is confirmed (see below)
+      pendingAction.current = localStorage.getItem('pendingResumeAction') === 'save' ? 'save' : 'download';
+      localStorage.removeItem('pendingResumeAction');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads saved state once on mount
+  }, []);
+
+  // Firebase confirms sign-in a moment after the page loads, so wait for it before the pending action
+  useEffect(() => {
+    if (!isAuthenticated || !pendingAction.current) return;
+    const t = setTimeout(() => {
+      const action = pendingAction.current;
+      if (!action) return;
+      pendingAction.current = null;
+      if (action === 'save') handleSaveResume();
+      else if (resumeRef.current) downloadResume();
+    }, 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the handlers read the latest render's data
   }, [isAuthenticated]);
 
   // Save resume data to localStorage for LinkedIn optimizer
@@ -482,10 +650,12 @@ export default function Templates() {
   const resumeRef = useRef<HTMLDivElement>(null);
 
   const handleSaveResume = async () => {
-    console.log('Save clicked. isAuthenticated:', isAuthenticated, 'user:', user?.uid);
     
     if (!isAuthenticated || !user?.uid) {
-      console.log('Not authenticated, showing auth modal');
+      // Keep everything so sign-in can bring the person straight back and finish the save
+      localStorage.setItem('pendingResumeData', JSON.stringify(resumeData));
+      localStorage.setItem('pendingResumeTemplate', selectedTemplate || 'modern');
+      localStorage.setItem('pendingResumeAction', 'save');
       setShowAuthModal(true);
       return;
     }
@@ -494,66 +664,58 @@ export default function Templates() {
     setSaveSuccess(false);
     
     try {
-      await saveResume(user.uid, {
-        ...resumeData,
-        template: selectedTemplate || undefined,
-        sectionOrder: sectionOrder.map(s => s.id)
-      });
+      // Firestore rejects undefined values, and the id lives in the document path, not its fields
+      // createdAt/updatedAt come back as plain objects after a trip through localStorage, so never write them back
+      const { id: _id, createdAt: _c, updatedAt: _u, ...fields } = resumeData as ResumeData & { id?: string; createdAt?: unknown; updatedAt?: unknown };
+      void _id; void _c; void _u;
+      const payload = { ...fields, template: selectedTemplate || 'modern', sectionOrder: sectionOrder.map(s => s.id) };
+      let savedAsNew = false;
+      if (editingId) {
+        try {
+          await updateResume(user.uid, editingId, payload);
+        } catch (e) {
+          // Deleted in another tab or device: keep the work by saving it as a new resume
+          if ((e as { code?: string })?.code !== 'not-found') throw e;
+          setEditingId(await saveResume(user.uid, payload));
+          savedAsNew = true;
+        }
+      } else {
+        setEditingId(await saveResume(user.uid, payload));
+      }
+      if (savedAsNew) showToast('The original was deleted, so this was saved as a new resume', 'info');
       setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
-    } catch (error: any) {
+      setTimeout(() => setSaveSuccess(false), 1800);
+    } catch (error: unknown) {
       console.error('Failed to save resume:', error);
-      const errorMessage = error?.message || 'Unknown error';
-      alert(`Failed to save resume: ${errorMessage}`);
+      showToast(`Could not save the resume: ${(error as Error)?.message || 'unknown error'}`, 'error');
     } finally {
       setSavingResume(false);
     }
   };
 
   const handleDownloadClick = () => {
-    if (!isAuthenticated) {
-      // Save resume data before redirecting to login
+    // Free for everyone today. If PDF export ever needs an account or a plan, change it in data/features.ts
+    if (!canUse('pdfExport', { signedIn: isAuthenticated })) {
       localStorage.setItem('pendingResumeData', JSON.stringify(resumeData));
-      localStorage.setItem('pendingResumeTemplate', selectedTemplate || '');
+      localStorage.setItem('pendingResumeTemplate', selectedTemplate || 'modern');
+      localStorage.setItem('pendingResumeAction', 'download');
       setShowAuthModal(true);
       return;
     }
     downloadResume();
   };
 
+  // Real text PDF through the browser's Save as PDF, readable by ATS parsers
   const downloadResume = async () => {
     if (!resumeRef.current) return;
-    
-    const element = resumeRef.current;
-    
-    // Temporarily remove scroll constraints for full capture
-    const originalStyle = element.style.cssText;
-    element.style.maxHeight = 'none';
-    element.style.overflow = 'visible';
-    
-    const opt = {
-      margin: [10, 10, 10, 10] as [number, number, number, number],
-      filename: `${resumeData.fullName.replace(/\s+/g, '_')}_resume.pdf`,
-      image: { type: 'jpeg' as const, quality: 0.98 },
-      html2canvas: { 
-        scale: 2, 
-        useCORS: true,
-        scrollY: 0,
-        scrollX: 0,
-        windowHeight: element.scrollHeight,
-        height: element.scrollHeight
-      },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const }
-    };
-    
+    const name = (resumeData.fullName || 'Resume').trim().replace(/\s+/g, '_');
     try {
-      await html2pdf().set(opt).from(element).save();
+      const { printResume } = await import('../utils/printResume');
+      showToast('In the print window, choose Save as PDF as the destination', 'info');
+      await printResume(resumeRef.current.innerHTML, `${name}_resume`);
     } catch (error) {
-      console.error('PDF generation failed:', error);
-      alert('Failed to generate PDF. Please try again.');
-    } finally {
-      // Restore original styles
-      element.style.cssText = originalStyle;
+      console.error('PDF export failed:', error);
+      showToast('Could not open the print window. Try again', 'error');
     }
   };
 
@@ -563,260 +725,163 @@ export default function Templates() {
   };
 
   if (!selectedTemplate) {
+    const draft = (() => {
+      try {
+        const d = JSON.parse(localStorage.getItem('lastResumeData') || 'null');
+        return d && (d.fullName || d.experience?.some((e: ExperienceEntry) => e.company)) ? (d as ResumeData) : null;
+      } catch {
+        return null;
+      }
+    })();
     return (
-      <div className="min-h-screen bg-neutral-50 py-8 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-6xl mx-auto">
-          {/* Header */}
-          <div className="text-center mb-12">
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-primary-50 rounded-full mb-4"
-            >
-              <LayoutTemplate className="w-4 h-4 text-primary-500" />
-              <span className="text-sm font-medium text-primary-600">ATS-Friendly Templates</span>
-            </motion.div>
-            <motion.h1 
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 }}
-              className="text-3xl sm:text-4xl font-bold text-neutral-900 mb-4"
-            >
-              Choose Your Resume Template
-            </motion.h1>
-            <motion.p 
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-              className="text-lg text-neutral-600 max-w-2xl mx-auto"
-            >
-              All templates are optimized for Applicant Tracking Systems (ATS). 
-              Pick a design that matches your industry and style.
-            </motion.p>
-          </div>
-
-          {/* Template Grid */}
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.3 }}
-            className="grid grid-cols-1 md:grid-cols-2 gap-6"
-          >
-            {templates.map((template, index) => (
-              <motion.div
-                key={template.id}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.3 + index * 0.1 }}
-                onClick={() => setSelectedTemplate(template.id)}
-                className="group bg-white rounded-2xl border border-neutral-200 p-6 cursor-pointer hover:shadow-medium transition-all hover:border-primary-200"
-              >
-                {/* Template Preview Card */}
-                <div className="flex items-start gap-4">
-                  <TemplatePreview templateId={template.id} />
-                  <div className="flex-1">
-                    <h3 className="text-lg font-semibold text-neutral-900 mb-1 group-hover:text-primary-500 transition-colors">
-                      {template.name}
-                    </h3>
-                    <p className="text-sm text-neutral-500 mb-3">
-                      {template.description}
-                    </p>
-                    <div className="flex items-center gap-2 text-primary-500 text-sm font-medium">
-                      <span>Select Template</span>
-                      <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-          </motion.div>
-
-          {/* Features */}
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.7 }}
-            className="mt-16 grid grid-cols-1 md:grid-cols-3 gap-6"
-          >
-            {[
-              { icon: Check, title: 'ATS Optimized', desc: 'Passes through all major applicant tracking systems' },
-              { icon: Sparkles, title: 'Professional Design', desc: 'Modern layouts that impress recruiters' },
-              { icon: Download, title: 'PDF Export', desc: 'Download as professional PDF ready to share' }
-            ].map((feature, i) => (
-              <div key={i} className="flex items-start gap-3">
-                <div className="w-10 h-10 bg-primary-50 rounded-lg flex items-center justify-center shrink-0">
-                  <feature.icon className="w-5 h-5 text-primary-500" />
-                </div>
-                <div>
-                  <h4 className="font-medium text-neutral-900">{feature.title}</h4>
-                  <p className="text-sm text-neutral-500">{feature.desc}</p>
-                </div>
-              </div>
-            ))}
-          </motion.div>
-        </div>
-      </div>
+      <TemplatePicker
+        draft={draft}
+        onPick={setSelectedTemplate}
+        onContinue={() => {
+          if (!draft) return;
+          setResumeData(draft);
+          setSelectedTemplate('modern');
+        }}
+      />
     );
   }
 
   return (
-    <div className="min-h-screen bg-neutral-50">
-      {/* Top Bar */}
-      <div className="bg-white border-b border-neutral-200 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="h-16 flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => setSelectedTemplate(null)}
-                className="flex items-center gap-2 text-neutral-600 hover:text-neutral-900 transition-colors"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span className="text-sm font-medium">Back to Templates</span>
-              </button>
-              <div className="h-6 w-px bg-neutral-200" />
-              <span className="font-medium text-neutral-900">
-                {templates.find(t => t.id === selectedTemplate)?.name}
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              {isAuthenticated && (
-                <button
-                  onClick={handleSaveResume}
-                  disabled={!resumeData.fullName || savingResume}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                    saveSuccess 
-                      ? 'bg-success-600 text-white' 
-                      : 'bg-success-500 text-white hover:bg-success-600'
-                  }`}
-                >
-                  {savingResume ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      Saving...
-                    </>
-                  ) : saveSuccess ? (
-                    <>
-                      <Check className="w-4 h-4" />
-                      Saved!
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-4 h-4" />
-                      Save Resume
-                    </>
-                  )}
-                </button>
-              )}
-              <button
-                onClick={handleDownloadClick}
-                disabled={!resumeData.fullName}
-                className="flex items-center gap-2 px-4 py-2 bg-primary-500 text-white rounded-lg text-sm font-medium hover:bg-primary-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Download className="w-4 h-4" />
-                Download
-              </button>
-            </div>
+    <div className="pb-24">
+      {/* Top bar */}
+      <div className="sticky top-16 z-30 border-b border-neutral-900/10 bg-neutral-50/95 backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button onClick={() => setSelectedTemplate(null)} className="btn-ghost h-8 px-2 -ml-2 text-sm">
+              <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
+              <span className="hidden sm:inline">Layouts</span>
+            </button>
+            <span className="h-5 w-px bg-neutral-900/10" />
+            <select
+              value={selectedTemplate}
+              onChange={(e) => setSelectedTemplate(e.target.value)}
+              className="h-8 rounded-md bg-transparent text-sm font-medium text-neutral-900 pr-6 focus:outline-none cursor-pointer"
+              aria-label="Layout"
+            >
+              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="btn-ghost h-9 px-3 text-sm cursor-pointer" title="Fill the form from an existing resume file">
+              {importing ? <Spinner /> : <Upload className="w-4 h-4" strokeWidth={1.5} />}
+              <span className="hidden md:inline">{importing ? 'Importing' : 'Import resume'}</span>
+              <input type="file" accept=".pdf,.docx,.txt" className="sr-only" disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) handleImport(f); }} />
+            </label>
+            <button onClick={handleScore} disabled={!resumeData.fullName} className="btn-ghost h-9 px-3 text-sm" title="Score this resume against a job post">
+              <FileSearch className="w-4 h-4" strokeWidth={1.5} />
+              <span className="hidden md:inline">Score</span>
+            </button>
+            <ActionButton
+              onClick={handleSaveResume}
+              disabled={!resumeData.fullName}
+              busy={savingResume}
+              done={saveSuccess}
+              icon={<Save className="w-4 h-4" strokeWidth={1.5} />}
+              label="Save"
+              busyLabel="Saving"
+              doneLabel="Saved"
+              className="btn-secondary h-9 px-3 text-sm"
+            />
+            <button onClick={handleDownloadClick} disabled={!resumeData.fullName} className="btn-primary h-9 px-3 text-sm">
+              <Download className="w-4 h-4" strokeWidth={1.5} />
+              PDF
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 relative grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+      <div className="max-w-7xl mx-auto px-5 sm:px-8 pt-8 grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
         {/* Editor */}
         <div>
-          {/* Tabs */}
-          <div className="flex gap-1 bg-neutral-100 p-1 rounded-lg mb-6 w-fit">
-            {(['edit', 'preview'] as const).map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
-                  activeTab === tab 
-                    ? 'bg-white text-neutral-900 shadow-sm' 
-                    : 'text-neutral-500 hover:text-neutral-700'
-                }`}
-              >
-                {tab === 'edit' ? 'Edit Resume' : 'Preview'}
-              </button>
-            ))}
+          <div className="lg:hidden mb-6">
+            <Segmented
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                { value: 'edit', label: 'Edit' },
+                { value: 'preview', label: 'Preview' },
+              ]}
+            />
           </div>
 
-          {activeTab === 'edit' ? (
+          {activeTab === 'edit' || isDesktop ? (
             <div className="space-y-6">
               {/* Personal Info */}
-              <div className="bg-white rounded-xl border border-neutral-200 p-6">
-                <h2 className="text-lg font-semibold text-neutral-900 mb-4 flex items-center gap-2">
-                  <User className="w-5 h-5 text-primary-500" />
-                  Personal Information
-                </h2>
+              <div className="card p-5 sm:p-6">
+                <h2 className="text-[17px] font-medium tracking-normal text-neutral-900 mb-4">Contact details</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="sm:col-span-2">
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">Full Name *</label>
+                    <label className="label">Full name</label>
                     <input
                       type="text"
                       value={resumeData.fullName}
                       onChange={(e) => handleInputChange('fullName', e.target.value)}
-                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                      placeholder="John Doe"
+                      className="field"
+                      placeholder=""
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">Professional Title *</label>
+                    <label className="label">Professional title</label>
                     <input
                       type="text"
                       value={resumeData.professionalTitle}
                       onChange={(e) => handleInputChange('professionalTitle', e.target.value)}
-                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                      className="field"
                       placeholder="e.g., Software Engineer, Marketing Manager"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">Email *</label>
+                    <label className="label">Email</label>
                     <input
                       type="email"
                       value={resumeData.email}
                       onChange={(e) => handleInputChange('email', e.target.value)}
-                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                      className="field"
                       placeholder="john@example.com"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">Phone</label>
+                    <label className="label">Phone</label>
                     <input
                       type="tel"
                       value={resumeData.phone}
                       onChange={(e) => handleInputChange('phone', e.target.value)}
-                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                      className="field"
                       placeholder="+1 (555) 123-4567"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">Location</label>
+                    <label className="label">Location</label>
                     <input
                       type="text"
                       value={resumeData.location}
                       onChange={(e) => handleInputChange('location', e.target.value)}
-                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                      placeholder="New York, NY"
+                      className="field"
+                      placeholder="City, country"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">Website</label>
+                    <label className="label">Website</label>
                     <input
                       type="url"
                       value={resumeData.website}
                       onChange={(e) => handleInputChange('website', e.target.value)}
-                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                      className="field"
                       placeholder="portfolio.com"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">LinkedIn</label>
+                    <label className="label">LinkedIn</label>
                     <input
                       type="text"
                       value={resumeData.linkedin}
                       onChange={(e) => handleInputChange('linkedin', e.target.value)}
-                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                      className="field"
                       placeholder="linkedin.com/in/johndoe"
                     />
                   </div>
@@ -827,12 +892,12 @@ export default function Templates() {
               {sectionOrder.map((section) => {
                 const isDragged = draggedItem === section.id;
                 const isDragOver = dragOverItem === section.id;
-                const baseClasses = "bg-white rounded-xl border-2 p-6 transition-all cursor-move";
+                const baseClasses = "card p-5 sm:p-6 transition-[border-color,opacity] duration-150";
                 const dragClasses = isDragged 
-                  ? "opacity-50 border-primary-400" 
+                  ? "opacity-50" 
                   : isDragOver 
-                    ? "border-primary-400 border-dashed" 
-                    : "border-neutral-200";
+                    ? "!border-primary-500 border-dashed" 
+                    : "";
                 
                 switch (section.id) {
                   case 'summary':
@@ -850,19 +915,15 @@ export default function Templates() {
                           onDragEnd={handleDragEnd}
                           className="flex items-center gap-2 mb-4 cursor-move"
                         >
-                          <div className="text-neutral-400 hover:text-neutral-600">
-                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                            </svg>
-                          </div>
-                          <h2 className="text-lg font-semibold text-neutral-900">Professional Summary</h2>
+                          <GripVertical className="w-4 h-4 text-neutral-400" strokeWidth={1.5} aria-label="Drag to reorder" />
+                          <h2 className="text-[17px] font-medium tracking-normal text-neutral-900">Summary</h2>
                         </div>
                         <textarea
                           value={resumeData.summary}
                           onChange={(e) => handleInputChange('summary', e.target.value)}
                           rows={4}
-                          className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent resize-none"
-                          placeholder="Brief overview of your professional background and key strengths..."
+                          className="field resize-none"
+                          placeholder="Brief overview of your professional background and key strengths"
                         />
                       </div>
                     );
@@ -882,59 +943,56 @@ export default function Templates() {
                           className="flex items-center justify-between mb-4 cursor-move"
                         >
                           <div className="flex items-center gap-2">
-                            <div className="text-neutral-400 hover:text-neutral-600">
-                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                              </svg>
-                            </div>
-                            <h2 className="text-lg font-semibold text-neutral-900 flex items-center gap-2">
-                              <Briefcase className="w-5 h-5 text-primary-500" />
-                              Work Experience
+                            <GripVertical className="w-4 h-4 text-neutral-400" strokeWidth={1.5} aria-label="Drag to reorder" />
+                            <h2 className="text-[17px] font-medium tracking-normal text-neutral-900 flex items-center gap-2">
+                              <Briefcase className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />
+                              Experience
                             </h2>
                           </div>
                           <button
                             onClick={addExperience}
-                            className="text-sm text-primary-500 hover:text-primary-600 font-medium"
+                            className="btn-ghost h-8 px-2.5 text-sm"
                           >
-                            + Add Experience
+                            <Plus className="w-4 h-4" strokeWidth={1.5} />
+                            Add experience
                           </button>
                         </div>
                         <div className="space-y-4">
                           {resumeData.experience.map((exp, index) => (
-                            <div key={exp.id} className="p-4 bg-neutral-50 rounded-lg">
+                            <div key={exp.id} className="p-4 rounded-xl bg-neutral-50 border border-neutral-900/10">
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                                 <input
                                   type="text"
                                   value={exp.company}
                                   onChange={(e) => handleExperienceChange(index, 'company', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                  placeholder="Company Name"
+                                  className="field"
+                                  placeholder="Company"
                                 />
                                 <input
                                   type="text"
                                   value={exp.role}
                                   onChange={(e) => handleExperienceChange(index, 'role', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                  placeholder="Job Title"
+                                  className="field"
+                                  placeholder="Job title"
                                 />
                                 <input
                                   type="text"
                                   value={exp.startDate}
                                   onChange={(e) => handleExperienceChange(index, 'startDate', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                  placeholder="Start Date (e.g., Jan 2020)"
+                                  className="field"
+                                  placeholder="Start, e.g. Jan 2020"
                                 />
                                 <input
                                   type="text"
                                   value={exp.endDate}
                                   onChange={(e) => handleExperienceChange(index, 'endDate', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                  placeholder="End Date (e.g., Present)"
+                                  className="field"
+                                  placeholder="End, e.g. Present"
                                 />
                               </div>
                               <div className="space-y-2">
                                 <div className="flex items-center gap-2 mb-1">
-                                  <span className="text-xs font-medium text-neutral-500">Description (add bullet points below):</span>
+                                  <span className="text-xs font-medium text-neutral-500">Bullets</span>
                                 </div>
                                 {exp.bullets?.map((bullet, bulletIndex) => (
                                   <div key={bulletIndex} className="flex items-start gap-2">
@@ -943,8 +1001,8 @@ export default function Templates() {
                                       value={bullet}
                                       onChange={(e) => updateBullet(index, bulletIndex, e.target.value)}
                                       rows={2}
-                                      className="flex-1 px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
-                                      placeholder="Achievement or responsibility..."
+                                      className="field flex-1 resize-none"
+                                      placeholder="Achievement or responsibility"
                                     />
                                     <button
                                       type="button"
@@ -958,16 +1016,16 @@ export default function Templates() {
                                 <button
                                   type="button"
                                   onClick={() => addBullet(index)}
-                                  className="flex items-center gap-1 text-sm text-primary-500 hover:text-primary-600 font-medium"
+                                  className="btn-ghost h-8 px-2.5 -ml-2.5 text-sm"
                                 >
                                   <Plus className="w-4 h-4" />
-                                  Add Bullet Point
+                                  Add bullet
                                 </button>
                               </div>
                               {resumeData.experience.length > 1 && (
                                 <button
                                   onClick={() => removeExperience(index)}
-                                  className="mt-2 text-xs text-error-500 hover:text-error-600"
+                                  className="mt-3 text-xs text-neutral-500 hover:text-error-600 transition-colors"
                                 >
                                   Remove
                                 </button>
@@ -993,60 +1051,57 @@ export default function Templates() {
                           className="flex items-center justify-between mb-4 cursor-move"
                         >
                           <div className="flex items-center gap-2">
-                            <div className="text-neutral-400 hover:text-neutral-600">
-                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                              </svg>
-                            </div>
-                            <h2 className="text-lg font-semibold text-neutral-900 flex items-center gap-2">
-                              <GraduationCap className="w-5 h-5 text-primary-500" />
+                            <GripVertical className="w-4 h-4 text-neutral-400" strokeWidth={1.5} aria-label="Drag to reorder" />
+                            <h2 className="text-[17px] font-medium tracking-normal text-neutral-900 flex items-center gap-2">
+                              <GraduationCap className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />
                               Education
                             </h2>
                           </div>
                           <button
                             onClick={addEducation}
-                            className="text-sm text-primary-500 hover:text-primary-600 font-medium"
+                            className="btn-ghost h-8 px-2.5 text-sm"
                           >
-                            + Add Education
+                            <Plus className="w-4 h-4" strokeWidth={1.5} />
+                            Add education
                           </button>
                         </div>
                         <div className="space-y-4">
                           {resumeData.education.map((edu, index) => (
-                            <div key={edu.id} className="p-4 bg-neutral-50 rounded-lg space-y-3">
+                            <div key={edu.id} className="p-4 rounded-xl bg-neutral-50 border border-neutral-900/10 space-y-3">
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <input
                                   type="text"
                                   value={edu.school}
                                   onChange={(e) => handleEducationChange(index, 'school', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                  className="field"
                                   placeholder="School/University"
                                 />
                                 <input
                                   type="text"
                                   value={edu.degree}
                                   onChange={(e) => handleEducationChange(index, 'degree', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                  className="field"
                                   placeholder="Degree/Certificate"
                                 />
                                 <input
                                   type="text"
                                   value={edu.graduationDate}
                                   onChange={(e) => handleEducationChange(index, 'graduationDate', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                  placeholder="Graduation Date"
+                                  className="field"
+                                  placeholder="Graduation date"
                                 />
                               </div>
                               <textarea
                                 value={edu.description}
                                 onChange={(e) => handleEducationChange(index, 'description', e.target.value)}
                                 rows={2}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
-                                placeholder="Description (optional)..."
+                                className="field resize-none"
+                                placeholder="Description (optional)"
                               />
                               {resumeData.education.length > 1 && (
                                 <button
                                   onClick={() => removeEducation(index)}
-                                  className="text-xs text-error-500 hover:text-error-600 text-left"
+                                  className="text-xs text-neutral-500 hover:text-error-600 transition-colors text-left"
                                 >
                                   Remove
                                 </button>
@@ -1072,27 +1127,23 @@ export default function Templates() {
                           className="flex items-center justify-between mb-4 cursor-move"
                         >
                           <div className="flex items-center gap-2">
-                            <div className="text-neutral-400 hover:text-neutral-600">
-                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                              </svg>
-                            </div>
-                            <h2 className="text-lg font-semibold text-neutral-900 flex items-center gap-2">
-                              <Wrench className="w-5 h-5 text-primary-500" />
+                            <GripVertical className="w-4 h-4 text-neutral-400" strokeWidth={1.5} aria-label="Drag to reorder" />
+                            <h2 className="text-[17px] font-medium tracking-normal text-neutral-900 flex items-center gap-2">
+                              <Wrench className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />
                               Skills
                             </h2>
                           </div>
                           <button
                             onClick={addSkill}
-                            className="text-sm text-primary-500 hover:text-primary-600 font-medium flex items-center gap-1"
+                            className="btn-ghost h-8 px-2.5 text-sm"
                           >
                             <Plus className="w-4 h-4" />
-                            Add Skill
+                            Add skill
                           </button>
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {resumeData.skills.map((skill, index) => (
-                            <div key={skill.id} className="flex items-center gap-1 bg-primary-50 px-3 py-2 rounded-lg">
+                            <div key={skill.id} className="flex items-center gap-1 h-9 bg-white border border-neutral-900/15 pl-3 pr-2 rounded-lg">
                               <input
                                 type="text"
                                 value={skill.name}
@@ -1109,7 +1160,7 @@ export default function Templates() {
                             </div>
                           ))}
                           {resumeData.skills.length === 0 && (
-                            <p className="text-sm text-neutral-400 italic">Click "Add Skill" to add your skills</p>
+                            <p className="text-sm text-neutral-400 italic">Click "Add skill" to add your skills</p>
                           )}
                         </div>
                       </div>
@@ -1130,73 +1181,70 @@ export default function Templates() {
                           className="flex items-center justify-between mb-4 cursor-move"
                         >
                           <div className="flex items-center gap-2">
-                            <div className="text-neutral-400 hover:text-neutral-600">
-                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                              </svg>
-                            </div>
-                            <h2 className="text-lg font-semibold text-neutral-900 flex items-center gap-2">
-                              <LayoutTemplate className="w-5 h-5 text-primary-500" />
+                            <GripVertical className="w-4 h-4 text-neutral-400" strokeWidth={1.5} aria-label="Drag to reorder" />
+                            <h2 className="text-[17px] font-medium tracking-normal text-neutral-900 flex items-center gap-2">
+                              <LayoutTemplate className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />
                               Projects
                             </h2>
                           </div>
                           <button
                             onClick={addProject}
-                            className="text-sm text-primary-500 hover:text-primary-600 font-medium"
+                            className="btn-ghost h-8 px-2.5 text-sm"
                           >
-                            + Add Project
+                            <Plus className="w-4 h-4" strokeWidth={1.5} />
+                            Add project
                           </button>
                         </div>
                         <div className="space-y-4">
                           {resumeData.projects.map((project, index) => (
-                            <div key={project.id} className="p-4 bg-neutral-50 rounded-lg space-y-3">
+                            <div key={project.id} className="p-4 rounded-xl bg-neutral-50 border border-neutral-900/10 space-y-3">
                               <input
                                 type="text"
                                 value={project.name}
                                 onChange={(e) => updateProject(index, 'name', e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                placeholder="Project Name"
+                                className="field"
+                                placeholder="Project name"
                               />
                               <input
                                 type="url"
                                 value={project.link}
                                 onChange={(e) => updateProject(index, 'link', e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                placeholder="Project Link (URL)"
+                                className="field"
+                                placeholder="Link"
                               />
                               <div className="grid grid-cols-2 gap-3">
                                 <input
                                   type="text"
                                   value={project.startDate}
                                   onChange={(e) => updateProject(index, 'startDate', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                  placeholder="Start Date"
+                                  className="field"
+                                  placeholder="Start"
                                 />
                                 <input
                                   type="text"
                                   value={project.endDate}
                                   onChange={(e) => updateProject(index, 'endDate', e.target.value)}
-                                  className="px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                  placeholder="End Date"
+                                  className="field"
+                                  placeholder="End"
                                 />
                               </div>
                               <input
                                 type="text"
                                 value={project.associatedExperience}
                                 onChange={(e) => updateProject(index, 'associatedExperience', e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                className="field"
                                 placeholder="Associated with (e.g., Company Name, Personal)"
                               />
                               <textarea
                                 value={project.description}
                                 onChange={(e) => updateProject(index, 'description', e.target.value)}
                                 rows={3}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
-                                placeholder="Project description..."
+                                className="field resize-none"
+                                placeholder="Project description"
                               />
                               <button
                                 onClick={() => removeProject(index)}
-                                className="text-xs text-error-500 hover:text-error-600"
+                                className="text-xs text-neutral-500 hover:text-error-600 transition-colors"
                               >
                                 Remove Project
                               </button>
@@ -1224,57 +1272,54 @@ export default function Templates() {
                           className="flex items-center justify-between mb-4 cursor-move"
                         >
                           <div className="flex items-center gap-2">
-                            <div className="text-neutral-400 hover:text-neutral-600">
-                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                              </svg>
-                            </div>
-                            <h2 className="text-lg font-semibold text-neutral-900 flex items-center gap-2">
-                              <Check className="w-5 h-5 text-primary-500" />
+                            <GripVertical className="w-4 h-4 text-neutral-400" strokeWidth={1.5} aria-label="Drag to reorder" />
+                            <h2 className="text-[17px] font-medium tracking-normal text-neutral-900 flex items-center gap-2">
+                              <Check className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />
                               Certifications
                             </h2>
                           </div>
                           <button
                             onClick={addCertification}
-                            className="text-sm text-primary-500 hover:text-primary-600 font-medium"
+                            className="btn-ghost h-8 px-2.5 text-sm"
                           >
-                            + Add Certification
+                            <Plus className="w-4 h-4" strokeWidth={1.5} />
+                            Add certification
                           </button>
                         </div>
                         <div className="space-y-4">
                           {resumeData.certifications.map((cert, index) => (
-                            <div key={cert.id} className="p-4 bg-neutral-50 rounded-lg space-y-3">
+                            <div key={cert.id} className="p-4 rounded-xl bg-neutral-50 border border-neutral-900/10 space-y-3">
                               <input
                                 type="text"
                                 value={cert.name}
                                 onChange={(e) => updateCertification(index, 'name', e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                placeholder="Certification Name"
+                                className="field"
+                                placeholder="Certification"
                               />
                               <input
                                 type="text"
                                 value={cert.dateAcquired}
                                 onChange={(e) => updateCertification(index, 'dateAcquired', e.target.value)}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
-                                placeholder="Date Acquired (e.g., Jan 2023)"
+                                className="field"
+                                placeholder="Date, e.g. Jan 2023"
                               />
                               <textarea
                                 value={cert.description}
                                 onChange={(e) => updateCertification(index, 'description', e.target.value)}
                                 rows={2}
-                                className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
-                                placeholder="Description (optional)..."
+                                className="field resize-none"
+                                placeholder="Description (optional)"
                               />
                               <button
                                 onClick={() => removeCertification(index)}
-                                className="text-xs text-error-500 hover:text-error-600"
+                                className="text-xs text-neutral-500 hover:text-error-600 transition-colors"
                               >
                                 Remove Certification
                               </button>
                             </div>
                           ))}
                           {resumeData.certifications.length === 0 && (
-                            <p className="text-sm text-neutral-400 italic">Click "Add Certification" to add your certifications</p>
+                            <p className="text-sm text-neutral-400 italic">Click "Add certification" to add your certifications</p>
                           )}
                         </div>
                       </div>
@@ -1285,65 +1330,59 @@ export default function Templates() {
               })}
             </div>
           ) : (
-            <div className="bg-white rounded-xl border border-neutral-200 p-8">
+            <div className="lg:hidden sheet overflow-x-auto">
               <ResumePreview template={selectedTemplate} data={resumeData} sectionOrder={sectionOrder} />
             </div>
           )}
         </div>
 
-        {/* Live Preview */}
-        <div className="sticky top-24 self-start">
-            <div className="bg-white rounded-xl border border-neutral-200 p-4 shadow-soft">
-              <h3 className="text-sm font-medium text-neutral-500 mb-4">Live Preview</h3>
-              <div className="overflow-auto max-h-[calc(100vh-200px)]" ref={resumeRef}>
-                <ResumePreview template={selectedTemplate} data={resumeData} sectionOrder={sectionOrder} />
-              </div>
+        {/* Live preview: the page that gets exported */}
+        <div className="hidden lg:block sticky top-[136px] self-start">
+          <div className="rounded-2xl bg-neutral-100 border border-neutral-900/10 p-5">
+            <div className="flex items-center justify-between mb-3 px-1">
+              <span className="text-sm text-neutral-600">Preview</span>
+              <span className="font-mono text-xs text-neutral-400">A4</span>
             </div>
+            <div className="sheet overflow-auto max-h-[calc(100vh-240px)]" ref={resumeRef}>
+              <ResumePreview template={selectedTemplate} data={resumeData} sectionOrder={sectionOrder} />
+            </div>
+            <p className="mt-3 px-1 text-xs text-neutral-500">
+              PDF uses your browser&apos;s Save as PDF, so the text stays real and ATS systems can read it.
+            </p>
           </div>
-      </div>
-      {/* Auth Modal */}
-      {showAuthModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-2xl p-8 max-w-md w-full shadow-2xl"
-          >
-            <div className="text-center">
-              <div className="w-16 h-16 bg-primary-50 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Lock className="w-8 h-8 text-primary-500" />
-              </div>
-              <h3 className="text-xl font-bold text-neutral-900 mb-2">Login Required</h3>
-              <p className="text-neutral-600 mb-6">
-                Please login or create an account to download your resume. Your progress has been saved.
-              </p>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setShowAuthModal(false)}
-                  className="flex-1 px-4 py-2 border border-neutral-300 rounded-lg text-neutral-700 font-medium hover:bg-neutral-50 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={redirectToLogin}
-                  className="flex-1 px-4 py-2 bg-primary-500 text-white rounded-lg font-medium hover:bg-primary-600 transition-colors"
-                >
-                  Login / Sign Up
-                </button>
-              </div>
-            </div>
-          </motion.div>
         </div>
-      )}
+      </div>
+
+      <Modal
+        open={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        title="Sign in to save"
+        description="Saved resumes live in your account, so you can open them on any device. Your resume stays in this browser while you sign in."
+        footer={
+          <>
+            <button onClick={() => setShowAuthModal(false)} className="btn-ghost">Cancel</button>
+            <button onClick={redirectToLogin} className="btn-primary h-10">Sign in</button>
+          </>
+        }
+      >
+        <p className="text-[15px] text-neutral-700">After signing in you come straight back here and the resume is saved. You can download the PDF without an account.</p>
+      </Modal>
     </div>
   );
 }
+
+/** "2021 - Present", "2023" when there is no end date, nothing when both are empty */
+const dateRange = (start?: string, end?: string) => [start?.trim(), end?.trim()].filter(Boolean).join(' - ');
+/** Links typed without a protocol would open inside the site, so add one */
+const safeUrl = (url: string) => (/^https?:\/\//i.test(url) ? url : `https://${url}`);
+/** The link as readable text: in a PDF the address has to be visible to be useful */
+const linkText = (url: string) => url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
 
 // Resume Preview Component
 function ResumePreview({ template, data, sectionOrder }: { template: string; data: ResumeData; sectionOrder: SectionOrderItem[] }): React.ReactElement {
   const templateStyles: Record<string, React.CSSProperties> = {
     modern: {
-      fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+      fontFamily: "'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif",
       maxWidth: '800px',
       margin: '0 auto'
     },
@@ -1353,7 +1392,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
       margin: '0 auto'
     },
     minimal: {
-      fontFamily: "'Inter', sans-serif",
+      fontFamily: "'Instrument Sans', sans-serif",
       maxWidth: '800px',
       margin: '0 auto'
     },
@@ -1369,7 +1408,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
       case 'summary':
         return data.summary ? (
           <div className="mb-6" key="summary">
-            <h2 className="text-lg font-bold text-primary-600 uppercase tracking-wide mb-2">Professional Summary</h2>
+            <h2 className="text-lg font-bold text-primary-600 uppercase tracking-wide mb-2">Summary</h2>
             <p className="text-neutral-700 leading-relaxed">{data.summary}</p>
           </div>
         ) : null;
@@ -1381,7 +1420,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
               <div key={i} className="mb-4">
                 <div className="flex justify-between items-baseline mb-1">
                   <h3 className="font-semibold text-neutral-900">{exp.role}</h3>
-                  <span className="text-sm text-neutral-500">{exp.startDate} - {exp.endDate}</span>
+                  <span className="text-sm text-neutral-500">{dateRange(exp.startDate, exp.endDate)}</span>
                 </div>
                 <p className="text-neutral-600 font-medium mb-1">{exp.company}</p>
                 {exp.bullets?.filter(b => b.trim()).map((bullet, bulletIdx) => (
@@ -1424,12 +1463,12 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
                   <h3 className="font-semibold text-neutral-900">
                     {project.name}
                     {project.link && (
-                      <a href={project.link} target="_blank" rel="noopener noreferrer" className="text-primary-500 hover:text-primary-600 text-sm ml-2">
-                        ↗
+                      <a href={safeUrl(project.link)} target="_blank" rel="noopener noreferrer" className="text-primary-500 hover:text-primary-600 text-sm ml-2">
+                        {linkText(project.link)}
                       </a>
                     )}
                   </h3>
-                  <span className="text-sm text-neutral-500">{project.startDate} - {project.endDate}</span>
+                  <span className="text-sm text-neutral-500">{dateRange(project.startDate, project.endDate)}</span>
                 </div>
                 {project.associatedExperience && <p className="text-neutral-600 text-sm">{project.associatedExperience}</p>}
                 {project.description && <p className="text-neutral-700 text-sm mt-1">{project.description}</p>}
@@ -1500,7 +1539,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
               <div key={i} className="mb-3">
                 <div className="flex justify-between items-baseline">
                   <h3 className="font-bold text-neutral-900 text-[11pt]">{exp.company}</h3>
-                  <span className="text-[9.5pt] text-neutral-500 italic">{exp.startDate} - {exp.endDate}</span>
+                  <span className="text-[9.5pt] text-neutral-500 italic">{dateRange(exp.startDate, exp.endDate)}</span>
                 </div>
                 <p className="font-medium text-neutral-800 italic text-[10.5pt] mb-0.5">{exp.role}</p>
                 {exp.bullets?.filter(b => b.trim()).map((bullet, bulletIdx) => (
@@ -1546,11 +1585,11 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
               <div key={i} className="mb-2">
                 <div className="flex justify-between items-baseline">
                   <h3 className="font-bold text-neutral-900 text-[11pt]">{project.name}</h3>
-                  <span className="text-[9.5pt] text-neutral-500">{project.startDate} - {project.endDate}</span>
+                  <span className="text-[9.5pt] text-neutral-500">{dateRange(project.startDate, project.endDate)}</span>
                 </div>
                 {project.link && (
-                  <a href={project.link} target="_blank" rel="noopener noreferrer" className="block text-neutral-500 text-[9.5pt] hover:text-neutral-700 underline mb-0.5">
-                    {project.link.replace(/^https?:\/\//, '')}
+                  <a href={safeUrl(project.link)} target="_blank" rel="noopener noreferrer" className="block text-neutral-500 text-[9.5pt] hover:text-neutral-700 underline mb-0.5">
+                    {linkText(project.link)}
                   </a>
                 )}
                 {project.associatedExperience && <p className="text-neutral-600 text-[10pt]">{project.associatedExperience}</p>}
@@ -1616,7 +1655,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
               <div key={i} className="mb-5">
                 <div className="flex justify-between items-baseline mb-1">
                   <h3 className="font-medium text-neutral-900">{exp.role}</h3>
-                  <span className="text-sm text-neutral-400">{exp.startDate} - {exp.endDate}</span>
+                  <span className="text-sm text-neutral-400">{dateRange(exp.startDate, exp.endDate)}</span>
                 </div>
                 <p className="text-neutral-500 text-sm mb-1">{exp.company}</p>
                 {exp.bullets?.filter(b => b.trim()).map((bullet, bulletIdx) => (
@@ -1664,12 +1703,12 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
                   <h3 className="font-medium text-neutral-900">
                     {project.name}
                     {project.link && (
-                      <a href={project.link} target="_blank" rel="noopener noreferrer" className="text-primary-500 hover:text-primary-600 text-sm ml-2">
-                        ↗
+                      <a href={safeUrl(project.link)} target="_blank" rel="noopener noreferrer" className="text-primary-500 hover:text-primary-600 text-sm ml-2">
+                        {linkText(project.link)}
                       </a>
                     )}
                   </h3>
-                  <span className="text-sm text-neutral-400">{project.startDate} - {project.endDate}</span>
+                  <span className="text-sm text-neutral-400">{dateRange(project.startDate, project.endDate)}</span>
                 </div>
                 {project.associatedExperience && <p className="text-neutral-500 text-sm">{project.associatedExperience}</p>}
                 {project.description && <p className="text-neutral-600 text-sm mt-1">{project.description}</p>}
@@ -1721,19 +1760,19 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
       case 'summary':
         return data.summary ? (
           <div className="mb-5" key="summary">
-            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-warning-500 mb-3 pb-1">Summary</h2>
+            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-primary-500 mb-3 pb-1">Summary</h2>
             <p className="text-neutral-700 leading-relaxed">{data.summary}</p>
           </div>
         ) : null;
       case 'experience':
         return data.experience.some(e => e.company) ? (
           <div className="mb-5" key="experience">
-            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-warning-500 mb-3 pb-1">Professional Experience</h2>
+            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-primary-500 mb-3 pb-1">Professional Experience</h2>
             {data.experience.filter(e => e.company).map((exp, i) => (
               <div key={i} className="mb-4">
                 <div className="flex justify-between items-baseline mb-1">
                   <h3 className="font-semibold text-neutral-900">{exp.role}</h3>
-                  <span className="text-xs text-neutral-500">{exp.startDate} - {exp.endDate}</span>
+                  <span className="text-xs text-neutral-500">{dateRange(exp.startDate, exp.endDate)}</span>
                 </div>
                 <p className="text-neutral-600 text-sm mb-1">▸ {exp.company}</p>
                 {exp.bullets?.filter(b => b.trim()).map((bullet, bulletIdx) => (
@@ -1746,7 +1785,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
       case 'education':
         return data.education.some(e => e.school) ? (
           <div className="mb-5" key="education">
-            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-warning-500 mb-3 pb-1">Education</h2>
+            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-primary-500 mb-3 pb-1">Education</h2>
             {data.education.filter(e => e.school).map((edu, i) => (
               <div key={i} className="mb-2">
                 <div className="flex justify-between items-baseline">
@@ -1762,26 +1801,26 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
       case 'skills':
         return data.skills.length > 0 ? (
           <div className="mb-5" key="skills">
-            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-warning-500 mb-3 pb-1">Technical Skills</h2>
+            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-primary-500 mb-3 pb-1">Technical Skills</h2>
             <p className="text-neutral-700">{data.skills.map(s => s.name).join(' | ')}</p>
           </div>
         ) : null;
       case 'projects':
         return data.projects.some(p => p.name) ? (
           <div className="mb-5" key="projects">
-            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-warning-500 mb-3 pb-1">Projects</h2>
+            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-primary-500 mb-3 pb-1">Projects</h2>
             {data.projects.filter(p => p.name).map((project, i) => (
               <div key={i} className="mb-3">
                 <div className="flex justify-between items-baseline mb-1">
                   <h3 className="font-semibold text-neutral-900">
                     {project.name}
                     {project.link && (
-                      <a href={project.link} target="_blank" rel="noopener noreferrer" className="text-warning-500 hover:text-warning-600 text-xs ml-2">
-                        [link]
+                      <a href={safeUrl(project.link)} target="_blank" rel="noopener noreferrer" className="text-primary-500 hover:text-primary-600 text-xs ml-2">
+                        {linkText(project.link)}
                       </a>
                     )}
                   </h3>
-                  <span className="text-xs text-neutral-500">{project.startDate} - {project.endDate}</span>
+                  <span className="text-xs text-neutral-500">{dateRange(project.startDate, project.endDate)}</span>
                 </div>
                 {project.associatedExperience && <p className="text-neutral-600 text-sm pl-3">▸ {project.associatedExperience}</p>}
                 {project.description && <p className="text-neutral-700 text-sm pl-3">{project.description}</p>}
@@ -1792,7 +1831,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
       case 'certifications':
         return data.certifications.some(c => c.name) ? (
           <div key="certifications">
-            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-warning-500 mb-3 pb-1">Certifications</h2>
+            <h2 className="text-sm font-bold text-neutral-900 uppercase border-b-2 border-primary-500 mb-3 pb-1">Certifications</h2>
             {data.certifications.filter(c => c.name).map((cert, i) => (
               <div key={i} className="mb-2">
                 <div className="flex justify-between items-baseline">
@@ -1812,7 +1851,7 @@ function ResumePreview({ template, data, sectionOrder }: { template: string; dat
   const renderTechnical = () => (
     <div style={templateStyles.technical} className="bg-white p-8">
       {/* Header with border */}
-      <div className="border-l-4 border-warning-500 pl-4 mb-6">
+      <div className="border-l-4 border-primary-500 pl-4 mb-6">
         <h1 className="text-2xl font-bold text-neutral-900 mb-1">{data.fullName || 'Your Name'}</h1>
         <p className="text-neutral-600 font-medium mb-2">{data.professionalTitle || ''}</p>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-600">

@@ -1,271 +1,183 @@
-import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { 
-  FileText, Edit2, Trash2, ExternalLink, 
-  Calendar, LayoutTemplate, AlertCircle,
-  Plus, Loader2
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Plus, Trash2, FileText, AlertCircle, PenLine, FileSearch, Linkedin } from 'lucide-react';
 import { useAuth } from '../firebase/AuthContext';
-import type { ResumeData } from '../firebase/resumeService';
-import { getResumes, deleteResume } from '../firebase/resumeService';
+import { getResumes, deleteResume, type ResumeData } from '../firebase/resumeService';
+import { resumeToText } from '../utils/resumeText';
+import { PageHeader, Spinner, EmptyState } from '../components/ui';
+import { useToast } from '../components/Toast';
+import { firestoreMessage } from '../firebase/errors';
+
+const go = (path: string) => {
+  window.history.pushState({}, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+};
+
+const formatDate = (ts: unknown) => {
+  try {
+    const t = ts as { toDate?: () => Date };
+    const d = t?.toDate ? t.toDate() : new Date(ts as string);
+    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
+};
+
+const templateName: Record<string, string> = { modern: 'Modern', classic: 'Classic', minimal: 'Minimal', technical: 'Technical' };
+
+/** A small paper preview of the resume's first lines */
+const Thumb = ({ r }: { r: ResumeData }) => (
+  <div className="sheet h-44 overflow-hidden px-5 pt-5 text-[8px] leading-[1.5] text-neutral-500 select-none" aria-hidden="true">
+    <p className="text-[11px] font-semibold text-neutral-900 leading-tight truncate">{r.fullName || 'Untitled resume'}</p>
+    <p className="truncate">{r.professionalTitle}</p>
+    <div className="mt-2 h-px bg-neutral-900/10" />
+    {r.experience?.slice(0, 2).map((e) => (
+      <div key={e.id} className="mt-2">
+        <p className="text-neutral-800 font-medium truncate">{e.role}{e.company && `, ${e.company}`}</p>
+        {e.bullets?.slice(0, 2).map((b, i) => <p key={i} className="truncate">• {b}</p>)}
+      </div>
+    ))}
+    {!!r.skills?.length && <p className="mt-2 truncate">{r.skills.map((s) => s.name).join(', ')}</p>}
+  </div>
+);
 
 const MyResumes: React.FC = () => {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, loading: authLoading } = useAuth();
+  const { showToast } = useToast();
   const [resumes, setResumes] = useState<ResumeData[]>([]);
   const [loading, setLoading] = useState(true);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      window.history.pushState({}, '', '/login');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      return;
-    }
-
-    loadResumes();
-  }, [isAuthenticated, user]);
-
-  const loadResumes = async () => {
-    if (!user?.uid) return;
-    
-    try {
-      setLoading(true);
-      const data = await getResumes(user.uid);
-      setResumes(data);
-    } catch (err) {
-      console.error('Failed to load resumes:', err);
-      setError('Failed to load your resumes. Please try again.');
-    } finally {
+    if (authLoading) return;
+    if (!isAuthenticated || !user) {
       setLoading(false);
-    }
-  };
-
-  const handleDelete = async (resumeId: string) => {
-    if (!user?.uid) return;
-    
-    if (!confirm('Are you sure you want to delete this resume? This action cannot be undone.')) {
       return;
     }
+    (async () => {
+      try {
+        setResumes(await getResumes(user.uid));
+      } catch (e) {
+        setError(firestoreMessage(e, 'load your resumes'));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [isAuthenticated, user, authLoading]);
 
+  const edit = (r: ResumeData) => {
+    localStorage.setItem('editResumeData', JSON.stringify(r));
+    localStorage.setItem('editResumeId', r.id || '');
+    go('/templates');
+  };
+
+  const score = (r: ResumeData) => {
+    sessionStorage.setItem('ts_prefill_resume', resumeToText(r));
+    go('/analyze');
+  };
+
+  const remove = async (r: ResumeData) => {
+    if (!user || !r.id) return;
+    if (!window.confirm(`Delete "${r.fullName || 'Untitled resume'}"? This cannot be undone.`)) return;
+    setDeleting(r.id);
     try {
-      setDeletingId(resumeId);
-      await deleteResume(user.uid, resumeId);
-      setResumes(prev => prev.filter(r => r.id !== resumeId));
-    } catch (err) {
-      console.error('Failed to delete resume:', err);
-      alert('Failed to delete resume. Please try again.');
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const handleEdit = (resume: ResumeData) => {
-    // Store resume data in localStorage to load in Templates page
-    localStorage.setItem('editResumeData', JSON.stringify(resume));
-    localStorage.setItem('editResumeId', resume.id || '');
-    window.history.pushState({}, '', '/templates');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  };
-
-  const handleOptimizeLinkedIn = (_resume: ResumeData) => {
-    window.history.pushState({}, '', '/linkedin');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  };
-
-  const formatDate = (timestamp: any) => {
-    if (!timestamp) return 'Unknown date';
-    try {
-      const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
-      return date.toLocaleDateString('en-US', { 
-        year: 'numeric', 
-        month: 'short', 
-        day: 'numeric' 
-      });
+      await deleteResume(user.uid, r.id);
+      setResumes((list) => list.filter((x) => x.id !== r.id));
     } catch {
-      return 'Unknown date';
+      showToast('Could not delete the resume', 'error');
+    } finally {
+      setDeleting(null);
     }
   };
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
-      <div className="min-h-screen bg-neutral-50 py-12 px-4">
-        <div className="max-w-5xl mx-auto">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 bg-neutral-200 rounded w-1/3"></div>
-            <div className="h-4 bg-neutral-200 rounded w-1/2"></div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
-              {[1, 2].map(i => (
-                <div key={i} className="h-48 bg-neutral-200 rounded-xl"></div>
-              ))}
-            </div>
-          </div>
+      <div className="flex-1 flex items-center justify-center py-32 text-neutral-500">
+        <Spinner className="w-5 h-5" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="container-premium pb-24">
+        <PageHeader title="My resumes" />
+        <div className="card">
+          <EmptyState icon={FileText} title="Sign in to see your resumes" text="Resumes you save from the builder are kept in your account." action={<a href="/login" className="btn-primary">Sign in</a>} />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-neutral-50 py-8 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-5xl mx-auto">
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-8"
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                My Resumes
-              </h1>
-              <p className="text-neutral-600">
-                {resumes.length > 0 
-                  ? `You have ${resumes.length} saved resume${resumes.length !== 1 ? 's' : ''}`
-                  : 'No saved resumes yet. Create your first one!'
-                }
-              </p>
-            </div>
-            <a
-              href="/templates"
-              className="hidden sm:flex items-center gap-2 px-4 py-2 bg-primary-500 text-white rounded-lg font-medium hover:bg-primary-600 transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              Create New
-            </a>
-          </div>
-        </motion.div>
+    <div className="container-premium pb-24">
+      <PageHeader
+        title="My resumes"
+        description={resumes.length ? `${resumes.length} saved resume${resumes.length === 1 ? '' : 's'}` : undefined}
+        actions={
+          <a href="/templates" className="btn-primary h-10">
+            <Plus className="w-4 h-4" strokeWidth={1.5} />
+            New resume
+          </a>
+        }
+      />
 
-        {/* Error Message */}
-        {error && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="mb-6 p-4 bg-error-50 border border-error-200 rounded-xl flex items-start gap-3"
-          >
-            <AlertCircle className="w-5 h-5 text-error-500 mt-0.5" />
-            <p className="text-error-700">{error}</p>
-          </motion.div>
-        )}
+      {error && (
+        <div className="mb-6 flex items-start gap-3 rounded-xl border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" strokeWidth={1.5} />
+          {error}
+        </div>
+      )}
 
-        {/* Empty State */}
-        {resumes.length === 0 && !error && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="text-center py-16"
-          >
-            <div className="w-16 h-16 bg-neutral-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <FileText className="w-8 h-8 text-neutral-400" />
-            </div>
-            <h2 className="text-xl font-semibold text-neutral-900 mb-2">
-              No Saved Resumes
-            </h2>
-            <p className="text-neutral-600 mb-6 max-w-md mx-auto">
-              Create your first resume in the Templates section and save it to see it here.
-            </p>
-            <a
-              href="/templates"
-              className="inline-flex items-center gap-2 px-6 py-3 bg-primary-500 text-white rounded-lg font-medium hover:bg-primary-600 transition-colors"
-            >
-              <Plus className="w-5 h-5" />
-              Create Resume
-            </a>
-          </motion.div>
-        )}
-
-        {/* Resume Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {resumes.map((resume, index) => (
-            <motion.div
-              key={resume.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.1 }}
-              className="bg-white rounded-xl border border-neutral-200 p-6 hover:shadow-medium transition-shadow"
-            >
-              {/* Card Header */}
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-primary-50 rounded-lg flex items-center justify-center">
-                    <FileText className="w-5 h-5 text-primary-500" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-neutral-900">
-                      {resume.fullName || 'Untitled Resume'}
-                    </h3>
-                    <p className="text-sm text-neutral-500">
-                      {resume.professionalTitle || 'No title'}
-                    </p>
-                  </div>
-                </div>
-                <span className={`px-2 py-1 text-xs font-medium rounded ${
-                  resume.template === 'modern' ? 'bg-primary-100 text-primary-700' :
-                  resume.template === 'classic' ? 'bg-neutral-100 text-neutral-700' :
-                  resume.template === 'minimal' ? 'bg-success-100 text-success-700' :
-                  resume.template === 'technical' ? 'bg-warning-100 text-warning-700' :
-                  'bg-neutral-100 text-neutral-700'
-                }`}>
-                  {resume.template || 'Default'}
-                </span>
-              </div>
-
-              {/* Resume Details */}
-              <div className="space-y-2 mb-4 text-sm">
-                <div className="flex items-center gap-2 text-neutral-500">
-                  <Calendar className="w-4 h-4" />
-                  <span>Last updated: {formatDate(resume.updatedAt)}</span>
-                </div>
-                <div className="flex items-center gap-2 text-neutral-500">
-                  <LayoutTemplate className="w-4 h-4" />
-                  <span>{resume.experience?.length || 0} experiences, {resume.education?.length || 0} education</span>
+      {resumes.length === 0 && !error ? (
+        <div className="card">
+          <EmptyState
+            icon={FileText}
+            title="No saved resumes yet"
+            text="Build one from a template, or import the resume you already have, and save it to your account."
+            action={<a href="/templates" className="btn-primary">Open the builder</a>}
+          />
+        </div>
+      ) : (
+        <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          {resumes.map((r) => (
+            <li key={r.id} className="card p-4 flex flex-col">
+              <button onClick={() => edit(r)} className="block text-left rounded-md focus-visible:ring-2" aria-label={`Edit ${r.fullName}`}>
+                <Thumb r={r} />
+              </button>
+              <div className="mt-4 flex items-start justify-between gap-3 px-1">
+                <div className="min-w-0">
+                  <p className="text-[15px] font-medium text-neutral-900 truncate">{r.fullName || 'Untitled resume'}</p>
+                  <p className="text-sm text-neutral-500 truncate">
+                    {templateName[r.template || ''] || 'Modern'} template · {formatDate(r.updatedAt)}
+                  </p>
                 </div>
               </div>
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap gap-2 pt-4 border-t border-neutral-100">
-                <button
-                  onClick={() => handleEdit(resume)}
-                  className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-100 rounded-lg transition-colors"
-                >
-                  <Edit2 className="w-4 h-4" />
+              <div className="mt-3 pt-3 border-t border-neutral-900/10 flex items-center gap-1 -mx-1">
+                <button onClick={() => edit(r)} className="btn-ghost h-8 px-2.5 text-sm">
+                  <PenLine className="w-4 h-4" strokeWidth={1.5} />
                   Edit
                 </button>
-                <button
-                  onClick={() => handleOptimizeLinkedIn(resume)}
-                  className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  LinkedIn
+                <button onClick={() => score(r)} className="btn-ghost h-8 px-2.5 text-sm">
+                  <FileSearch className="w-4 h-4" strokeWidth={1.5} />
+                  Score
+                </button>
+                <button onClick={() => go('/linkedin')} className="btn-ghost h-8 px-2.5 text-sm" aria-label="LinkedIn profile">
+                  <Linkedin className="w-4 h-4" strokeWidth={1.5} />
                 </button>
                 <button
-                  onClick={() => handleDelete(resume.id!)}
-                  disabled={deletingId === resume.id}
-                  className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-error-600 hover:bg-error-50 rounded-lg transition-colors ml-auto disabled:opacity-50"
+                  onClick={() => remove(r)}
+                  disabled={deleting === r.id}
+                  className="ml-auto h-8 w-8 inline-flex items-center justify-center rounded-md text-neutral-400 hover:text-error-500 hover:bg-neutral-900/5"
+                  aria-label="Delete resume"
                 >
-                  {deletingId === resume.id ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-4 h-4" />
-                  )}
-                  Delete
+                  {deleting === r.id ? <Spinner /> : <Trash2 className="w-4 h-4" strokeWidth={1.5} />}
                 </button>
               </div>
-            </motion.div>
+            </li>
           ))}
-        </div>
-
-        {/* Mobile Create Button */}
-        <div className="sm:hidden fixed bottom-6 right-6">
-          <a
-            href="/templates"
-            className="flex items-center gap-2 px-4 py-3 bg-primary-500 text-white rounded-full font-medium shadow-lg hover:bg-primary-600 transition-colors"
-          >
-            <Plus className="w-5 h-5" />
-            Create New
-          </a>
-        </div>
-      </div>
+        </ul>
+      )}
     </div>
   );
 };

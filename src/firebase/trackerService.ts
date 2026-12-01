@@ -22,6 +22,14 @@ export interface JobApplication {
   notes?: string;
   status: 'applied' | 'interview' | 'offer' | 'rejected' | 'ghosted';
   appliedDate: string;
+  /** Match score from the analysis the application was saved from */
+  matchScore?: number;
+  /** Job post text kept so the resume can be re-scored later (first 6000 chars) */
+  jobDescription?: string;
+  /** Resume text that was scored (first 8000 chars) */
+  resumeText?: string;
+  /** Date to follow up, yyyy-mm-dd */
+  followUpDate?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -33,8 +41,10 @@ export const addApplication = async (
   userId: string, 
   data: Omit<JobApplication, 'id' | 'createdAt' | 'updatedAt'>
 ): Promise<string> => {
+  // Firestore rejects undefined values, so drop unset optional fields
+  const clean = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined));
   const docRef = await addDoc(getUserCollection(userId), {
-    ...data,
+    ...clean,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   });
@@ -45,8 +55,8 @@ export const getApplications = async (userId: string): Promise<JobApplication[]>
   const q = query(getUserCollection(userId), orderBy('createdAt', 'desc'));
   const snapshot = await getDocs(q);
   return snapshot.docs.map(doc => ({
+    ...doc.data(),
     id: doc.id,
-    ...doc.data()
   } as JobApplication));
 };
 

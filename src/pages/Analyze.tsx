@@ -1,1025 +1,756 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X, Check, AlertCircle, Copy, ArrowRight, MessagesSquare, PenLine, KanbanSquare, RotateCcw, Wand2, Scissors,
+} from 'lucide-react';
 import { useAuth } from '../firebase/AuthContext';
 import { addApplication } from '../firebase/trackerService';
-import React, { useState, useRef, memo, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Upload, FileText, Loader2, X, Check, 
-  Sparkles, AlertCircle, Terminal, ChevronDown,
-  FileUp, Briefcase, Zap, Copy
-} from 'lucide-react';
-import { analyzeResumeText, extractResumeTextFromFile, type AnalysisResult } from '../utils/mockApi';
-import { generateWithGemini, buildGeminiPrompt, type GeminiTask } from '../utils/gemini';
 import { useToast } from '../components/Toast';
+import { Modal, Segmented, Spinner, Meter, Field } from '../components/ui';
+import MarkedResume from '../components/MarkedResume';
+import TailorModal from '../components/TailorModal';
+import { ActionButton, DrawnCheck, FileDrop, Stream, Thinking } from '../components/motion-ui';
+import { useCountUp, streamDuration, prefersReducedMotion } from '../hooks/motion';
+import { analyzeResume, scoreWord, type AnalysisResult } from '../utils/analysis';
+import { extractResumeText } from '../utils/extract';
+import { aiReview, aiCoverLetter, aiInterview, getCached, type ReviewResult, type InterviewResult } from '../utils/ai';
 
-// Memoized result sections for performance
-const ScoreCircle = memo(({ score }: { score: number }) => (
-  <div className="relative w-48 h-48 shrink-0">
-    <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-      <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(72,122,145,0.1)" strokeWidth="6" />
-      <motion.circle 
-        cx="50" cy="50" r="42" fill="none" stroke="#487A91" strokeWidth="6" strokeLinecap="round"
-        initial={{ strokeDasharray: "0 264" }}
-        animate={{ strokeDasharray: `${score * 2.64} 264` }}
-        transition={{ duration: 2, ease: "easeOut" }}
-      />
-    </svg>
-    <div className="absolute inset-0 flex flex-col items-center justify-center">
-      <span className="text-6xl font-semibold text-neutral-900 tracking-tight">{score}</span>
-      <span className="text-xs text-neutral-500 mt-1">ATS Score</span>
+const LAST_KEY = 'ts_last_analysis';
+
+interface LastAnalysis {
+  resume: string;
+  job: string;
+  source: string;
+}
+
+/* ---------- Small pieces ---------- */
+
+const ScoreNumber = ({ value }: { value: number }) => <>{useCountUp(value, true)}</>;
+
+// Adds is-in on the next frame so the highlighter transition runs after mount
+const AnimatedSheet = ({ text, requirements }: { text: string; requirements: AnalysisResult['requirements'] }) => {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    setOn(false);
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setOn(true)));
+    return () => cancelAnimationFrame(id);
+  }, [text, requirements]);
+  return (
+    <div className={on ? 'is-in' : ''}>
+      <MarkedResume text={text} requirements={requirements} animate stagger={60} delay={150} />
     </div>
-  </div>
-));
+  );
+};
 
-const KeywordTag = memo(({ keyword, type }: { keyword: string; type: 'found' | 'missing' }) => (
-  <span className={`px-3 py-1.5 text-xs font-medium transition-colors rounded-lg border ${
-    type === 'found' 
-      ? 'border-success-200 text-success-700 bg-success-50' 
-      : 'border-neutral-200 text-neutral-600 bg-neutral-100'
-  }`}>
-    {keyword}
-  </span>
-));
+const importanceLabel = { required: 'Required', mentioned: 'Mentioned', preferred: 'Nice to have' } as const;
+
+const CopyButton = ({ text, label = 'Copy' }: { text: string; label?: string }) => {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      onClick={() => {
+        navigator.clipboard.writeText(text);
+        setDone(true);
+        setTimeout(() => setDone(false), 1500);
+      }}
+      className="btn-ghost h-8 px-2.5 text-xs"
+    >
+      {done ? <DrawnCheck className="w-3.5 h-3.5 text-primary-600" /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
+      {done ? 'Copied' : label}
+    </button>
+  );
+};
+
+const SidebarBlock = ({ title, meta, children }: { title: string; meta?: string; children: React.ReactNode }) => (
+  <section className="py-6 border-t border-neutral-900/10 first:border-t-0 first:pt-0">
+    <div className="flex items-baseline justify-between mb-3">
+      <h2 className="text-[15px] font-medium tracking-normal">{title}</h2>
+      {meta && <span className="font-mono text-xs text-neutral-500 tabular">{meta}</span>}
+    </div>
+    {children}
+  </section>
+);
+
+/* ---------- Page ---------- */
 
 const Analyze: React.FC = () => {
   const { showToast } = useToast();
-  
-  // Input State
-  const [resumeFile, setResumeFile] = useState<File | null>(null);
-  const [resumeText, setResumeText] = useState('');
-  const [resumeInputMode, setResumeInputMode] = useState<'file' | 'text'>('file');
-  const [jobDescription, setJobDescription] = useState('');
-  const [dragActive, setDragActive] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { user, isAuthenticated } = useAuth();
 
-  // Analysis State
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  // Inputs
+  const [mode, setMode] = useState<'file' | 'text'>('file');
+  const [file, setFile] = useState<File | null>(null);
+  const [pasted, setPasted] = useState('');
+  const [job, setJob] = useState('');
+
+  // Analysis
+  const [busy, setBusy] = useState(false);
+  const [scored, setScored] = useState(false);
   const [error, setError] = useState('');
+  const [resumeText, setResumeText] = useState('');
+  const [source, setSource] = useState('');
   const [result, setResult] = useState<AnalysisResult | null>(null);
-  const [contextText, setContextText] = useState('');
+  const [editing, setEditing] = useState(true);
 
-  // Gemini State
-  const [geminiTask, setGeminiTask] = useState<GeminiTask>('tailor');
-  const [geminiOutput, setGeminiOutput] = useState<string>('');
-  const [geminiError, setGeminiError] = useState<string>('');
-  const [isGenerating, setIsGenerating] = useState(false);
+  // AI
+  const [review, setReview] = useState<ReviewResult | null>(null);
+  // Only answers that just arrived are streamed in, not ones restored from the cache
+  const [reviewLive, setReviewLive] = useState(false);
+  const [letterLive, setLetterLive] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [letter, setLetter] = useState('');
+  const [letterBusy, setLetterBusy] = useState(false);
+  const [interview, setInterview] = useState<InterviewResult | null>(null);
+  const [interviewBusy, setInterviewBusy] = useState(false);
+  const [modal, setModal] = useState<'letter' | 'interview' | 'tracker' | 'tailor' | null>(null);
 
-  // Interview Prep State
-  const [interviewQuestions, setInterviewQuestions] = useState('');
-  const [showInterviewModal, setShowInterviewModal] = useState(false);
-  const [isGeneratingInterview, setIsGeneratingInterview] = useState(false);
+  // Tracker
+  const [tracker, setTracker] = useState({ company: '', role: '', location: '', url: '', notes: '' });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
 
-  // Salary Estimate State
-  const [salaryEstimate, setSalaryEstimate] = useState<{
-    range_low: number;
-    range_high: number;
-    currency: string;
-    period: string;
-    confidence: string;
-    factors: string[];
-    notes: string;
-  } | null>(null);
-  const [showSalaryModal, setShowSalaryModal] = useState(false);
-  const [isGeneratingSalary, setIsGeneratingSalary] = useState(false);
-
-  // Cover Letter State
-  const [isGeneratingCoverLetter, setIsGeneratingCoverLetter] = useState(false);
-  const [coverLetter, setCoverLetter] = useState('');
-  const [showCoverLetterModal, setShowCoverLetterModal] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  // Tracker Modal State
-  const [showTrackerModal, setShowTrackerModal] = useState(false);
-  const [trackerForm, setTrackerForm] = useState({
-    company: '',
-    role: '',
-    location: '',
-    salary: '',
-    url: '',
-    notes: ''
-  });
-
-  // Handlers
-  const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') setDragActive(true);
-    else if (e.type === 'dragleave') setDragActive(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    if (e.dataTransfer.files?.[0]) {
-      setResumeFile(e.dataTransfer.files[0]);
-      setResumeInputMode('file');
+  const runAnalysis = (text: string, jobText: string, src: string) => {
+    const res = analyzeResume(text, jobText);
+    setResumeText(text);
+    setSource(src);
+    setResult(res);
+    setEditing(!res.isValidResume);
+    setReview(getCached<ReviewResult>('review', { resume: text, job: jobText }));
+    setReviewLive(false);
+    setAiError('');
+    if (res.isValidResume) {
+      localStorage.setItem('ts_scored_once', '1'); // ticks the dashboard checklist
+      sessionStorage.setItem(LAST_KEY, JSON.stringify({ resume: text, job: jobText, source: src } satisfies LastAnalysis));
+      setTracker((t) => ({ ...t, role: t.role || res.jobTitle }));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
-  const clearFile = () => {
-    setResumeFile(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
+  // Restore the last analysis in this tab, and a tracker form left before signing in
+  const restored = useRef(false);
+  useEffect(() => {
+    // Runs once. React runs effects twice in development, and a second pass would
+    // find the prefill already used and load the previous analysis instead.
+    if (restored.current) return;
+    restored.current = true;
+    let last: LastAnalysis | null = null;
+    try {
+      last = JSON.parse(sessionStorage.getItem(LAST_KEY) || 'null') as LastAnalysis | null;
+    } catch {
+      last = null;
+    }
 
-  const canAnalyze = !!jobDescription.trim() && (
-    (resumeInputMode === 'file' && !!resumeFile) ||
-    (resumeInputMode === 'text' && resumeText.trim().length >= 50)
-  );
+    // A resume sent from the builder, My resumes or the dashboard: prefill it, keep the last job post if there is one
+    const prefill = sessionStorage.getItem('ts_prefill_resume');
+    if (prefill) {
+      sessionStorage.removeItem('ts_prefill_resume');
+      setPasted(prefill);
+      setMode('text');
+      if (last?.job) setJob(last.job);
+      return;
+    }
+    try {
+      if (last?.resume && last?.job) {
+        setJob(last.job);
+        setPasted(last.resume);
+        setMode('text');
+        runAnalysis(last.resume, last.job, last.source);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    const pending = localStorage.getItem('pending_tracker_form');
+    if (pending && isAuthenticated) {
+      try {
+        setTracker(JSON.parse(pending));
+        setModal('tracker');
+      } catch {
+        // ignore
+      }
+      localStorage.removeItem('pending_tracker_form');
+    }
+  }, [isAuthenticated]);
+
+  const canAnalyze = job.trim().length > 0 && (mode === 'file' ? !!file : pasted.trim().length >= 50);
 
   const handleAnalyze = async () => {
     if (!canAnalyze) return;
     setError('');
-    setIsAnalyzing(true);
-    setResult(null);
-    setContextText('');
-    setGeminiOutput('');
-
+    setBusy(true);
     try {
-      let extractedText = '';
-
-      if (resumeInputMode === 'text') {
-        extractedText = resumeText;
-        const res = await analyzeResumeText(resumeText, jobDescription);
-        setResult(res);
-      } else {
-        const file = resumeFile as File;
-        const lowerName = file.name.toLowerCase();
-        const isTextLike = file.type === 'text/plain' || lowerName.endsWith('.txt');
-        const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
-        const isDocx = file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-          lowerName.endsWith('.docx');
-
-        if (isPdf || isDocx || isTextLike) {
-          extractedText = await extractResumeTextFromFile(file);
-        } else {
-          throw new Error('Unsupported file type. Please use PDF, DOCX, or TXT.');
-        }
-
-        const res = await analyzeResumeText(extractedText, jobDescription);
-        setResult(res);
-      }
-
-      setContextText(extractedText);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsAnalyzing(false);
-    }
-  };
-
-  const handleGenerateAI = async () => {
-    if (!contextText || !jobDescription) return;
-    setGeminiError('');
-    setIsGenerating(true);
-    try {
-      const prompt = buildGeminiPrompt({
-        resumeText: contextText,
-        jobDescription,
-        task: geminiTask,
-      });
-      const output = await generateWithGemini(prompt);
-      setGeminiOutput(output);
+      const text = mode === 'file' && file ? await extractResumeText(file) : pasted;
+      setBusy(false);
+      setScored(true);
+      await new Promise((r) => setTimeout(r, prefersReducedMotion() ? 0 : 550));
+      runAnalysis(text, job, mode === 'file' && file ? file.name : 'Pasted text');
     } catch (e) {
-      setGeminiError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setIsGenerating(false);
+      setBusy(false);
+      setScored(false);
     }
   };
 
-  const handleGenerateCoverLetter = async () => {
-    if (!contextText || !jobDescription) return;
-    setIsGeneratingCoverLetter(true);
+  const handleReview = async (fresh = false): Promise<ReviewResult | null> => {
+    setReviewBusy(true);
+    setAiError('');
     try {
-      const prompt = buildGeminiPrompt({
-        resumeText: contextText,
-        jobDescription,
-        task: 'cover_letter',
-      });
-      const letter = await generateWithGemini(prompt);
-      setCoverLetter(letter);
-      setShowCoverLetterModal(true);
+      const r = await aiReview(resumeText, job, { fresh });
+      setReviewLive(true);
+      setReview(r);
+      return r;
     } catch (e) {
-      // Silently fail - error not critical
-      console.error('Cover letter generation failed:', e);
+      setAiError(e instanceof Error ? e.message : String(e));
+      return null;
     } finally {
-      setIsGeneratingCoverLetter(false);
+      setReviewBusy(false);
     }
   };
 
-  const handleGenerateInterviewQuestions = async () => {
-    if (!contextText || !jobDescription) return;
-    setIsGeneratingInterview(true);
+  // Tailoring builds on the AI review, so run it first when there is none yet
+  const handleTailor = async () => {
+    const r = review ?? (await handleReview());
+    if (r) setModal('tailor');
+    else document.getElementById('ai-review')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const handleLetter = async () => {
+    setLetterBusy(true);
+    setModal('letter');
     try {
-      const prompt = buildGeminiPrompt({
-        resumeText: contextText,
-        jobDescription,
-        task: 'interview_questions',
-      });
-      const questions = await generateWithGemini(prompt);
-      setInterviewQuestions(questions);
-      setShowInterviewModal(true);
+      setLetter(await aiCoverLetter(resumeText, job));
+      setLetterLive(true);
     } catch (e) {
-      console.error('Interview questions generation failed:', e);
+      setModal(null);
+      showToast(e instanceof Error ? e.message : 'Could not write the letter', 'error');
     } finally {
-      setIsGeneratingInterview(false);
+      setLetterBusy(false);
     }
   };
 
-  const handleGenerateSalaryEstimate = async () => {
-    if (!jobDescription) return;
-    setIsGeneratingSalary(true);
+  const handleInterview = async () => {
+    setInterviewBusy(true);
+    setModal('interview');
     try {
-      const prompt = buildGeminiPrompt({
-        resumeText: contextText || '',
-        jobDescription,
-        task: 'salary_estimate',
-      });
-      const response = await generateWithGemini(prompt);
-      
-      // Try to parse the JSON response
-      try {
-        const jsonMatch = response.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const parsed = JSON.parse(jsonMatch[0]);
-          setSalaryEstimate(parsed);
-        } else {
-          setSalaryEstimate(null);
-        }
-      } catch {
-        setSalaryEstimate(null);
-      }
-      setShowSalaryModal(true);
+      setInterview(await aiInterview(resumeText, job));
     } catch (e) {
-      console.error('Salary estimate generation failed:', e);
+      setModal(null);
+      showToast(e instanceof Error ? e.message : 'Could not prepare questions', 'error');
     } finally {
-      setIsGeneratingSalary(false);
+      setInterviewBusy(false);
     }
   };
 
-  const { user, isAuthenticated } = useAuth();
-
-  // Restore pending tracker form data after returning from login
-  useEffect(() => {
-    const pendingForm = localStorage.getItem('pending_tracker_form');
-    if (pendingForm && isAuthenticated) {
-      try {
-        const formData = JSON.parse(pendingForm);
-        setTrackerForm(formData);
-        setShowTrackerModal(true);
-        localStorage.removeItem('pending_tracker_form');
-      } catch {
-        // Ignore invalid JSON
-      }
-    }
-  }, [isAuthenticated]);
-
-  const handleSaveToTracker = async () => {
+  const handleSaveTracker = async () => {
     if (!isAuthenticated || !user) {
-      // Store form data before redirecting
-      localStorage.setItem('pending_tracker_form', JSON.stringify(trackerForm));
+      localStorage.setItem('pending_tracker_form', JSON.stringify(tracker));
       localStorage.setItem('pending_tracker_redirect', 'true');
-      showToast('Please sign in to save applications to your tracker', 'info');
-      window.location.href = '/login';
+      showToast('Sign in to save applications to your tracker', 'info');
+      window.history.pushState({}, '', '/login');
+      window.dispatchEvent(new PopStateEvent('popstate'));
       return;
     }
-    
+    setSaving(true);
     try {
       await addApplication(user.uid, {
-        company: trackerForm.company,
-        role: trackerForm.role,
-        location: trackerForm.location,
-        salary: trackerForm.salary,
-        url: trackerForm.url,
-        notes: trackerForm.notes,
+        company: tracker.company.trim(),
+        role: tracker.role.trim(),
+        location: tracker.location.trim() || undefined,
+        url: tracker.url.trim() || undefined,
+        notes: tracker.notes.trim() || undefined,
         status: 'applied',
-        appliedDate: new Date().toISOString().split('T')[0]
+        appliedDate: new Date().toISOString().split('T')[0],
+        matchScore: result?.score,
+        jobDescription: job.slice(0, 6000),
+        resumeText: resumeText.slice(0, 8000),
       });
-      
-      setShowTrackerModal(false);
-      setTrackerForm({ company: '', role: '', location: '', salary: '', url: '', notes: '' });
-      // Clear any pending data
-      localStorage.removeItem('pending_tracker_form');
       localStorage.removeItem('pending_tracker_redirect');
-      showToast('Application saved to tracker!', 'success');
-    } catch (err) {
-      console.error('Failed to save application:', err);
-      showToast('Failed to save application. Please try again.', 'error');
+      setSaving(false);
+      setSaved(true);
+      await new Promise((r) => setTimeout(r, 900));
+      setModal(null);
+      setSaved(false);
+      setTracker({ company: '', role: result?.jobTitle || '', location: '', url: '', notes: '' });
+      showToast('Saved to your tracker', 'success');
+    } catch {
+      showToast('Could not save the application. Try again', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const breakdown = result?.breakdown ?? { skills: 0, experience: 0, impact: 0, quality: 0 };
+  const reqs = result?.requirements ?? [];
+  const missing = reqs.filter((r) => !r.matched);
+  const covered = reqs.filter((r) => r.matched);
+  const showResults = result?.isValidResume && !editing;
 
-  return (
-    <div className="min-h-screen bg-neutral-50 relative">
-      {/* Subtle background pattern */}
-      <div className="fixed inset-0 bg-[linear-gradient(rgba(72,122,145,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(72,122,145,0.02)_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none" />
-      
-      {/* Main Content */}
-      <main className="pb-20 pt-24 relative">
-        <div className="container-premium">
-          {/* Page Header */}
-          <div className="mb-12">
-            <span className="text-primary-500 text-sm font-medium tracking-wider uppercase mb-4 block">Analysis</span>
-            <h1 className="text-3xl md:text-4xl font-semibold text-neutral-900 mb-4">Analyze your resume</h1>
-            <p className="text-neutral-600 max-w-lg">
-              Upload your resume and job description to identify gaps and get AI-powered optimization suggestions.
-            </p>
+  /* ---------- Inputs ---------- */
+
+  const inputs = (
+    <div className="pb-24">
+      <div className="pt-12 md:pt-16 pb-8 md:pb-10 max-w-2xl">
+        <h1 className="text-[34px] md:text-[42px] tracking-[-0.02em] leading-[1.08]">Score your resume against a job</h1>
+        <p className="mt-3 text-[17px] text-neutral-600">
+          Paste the job post and add your resume. Scoring runs in your browser and nothing is saved.
+        </p>
+      </div>
+
+      {(error || (result && !result.isValidResume)) && (
+        <div className="mb-6 flex items-start gap-3 rounded-xl border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" strokeWidth={1.5} />
+          <span>{error || result?.error}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Job post */}
+        <div className="card p-5 sm:p-6 flex flex-col">
+          <div className="flex items-center justify-between h-9 mb-4">
+            <h2 className="text-[17px] font-medium tracking-normal">Job post</h2>
+            <span className="font-mono text-xs text-neutral-500 tabular">{job.trim() ? job.trim().split(/\s+/).length : 0} words</span>
+          </div>
+          <textarea
+            value={job}
+            onChange={(e) => setJob(e.target.value)}
+            placeholder="Paste the full job post, including the requirements"
+            className="field flex-1 min-h-[300px] resize-y leading-relaxed"
+          />
+          <p className="mt-3 text-xs text-neutral-500">Include the title on the first line for a better role-fit check</p>
+        </div>
+
+        {/* Resume */}
+        <div className="card p-5 sm:p-6 flex flex-col">
+          <div className="flex items-center justify-between h-9 mb-4">
+            <h2 className="text-[17px] font-medium tracking-normal">Your resume</h2>
+            <Segmented
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: 'file', label: 'Upload' },
+                { value: 'text', label: 'Paste' },
+              ]}
+            />
           </div>
 
-          <div className="grid lg:grid-cols-5 gap-6">
-            {/* Left Column - Inputs */}
-            <div className="lg:col-span-2 space-y-6">
-              {/* Error Alert */}
-              <AnimatePresence>
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    className="p-4 bg-error-50 border border-error-200 rounded-xl flex items-start gap-3"
-                  >
-                    <AlertCircle className="w-5 h-5 text-error-500 shrink-0 mt-0.5" />
-                    <p className="text-error-700 text-sm">{error}</p>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+          {mode === 'file' ? (
+            <FileDrop file={file} onFile={setFile} reading={busy} className="flex-1 min-h-[300px]" />
+          ) : (
+            <textarea
+              value={pasted}
+              onChange={(e) => setPasted(e.target.value)}
+              placeholder="Paste the text of your resume"
+              className="field flex-1 min-h-[300px] resize-y leading-relaxed"
+            />
+          )}
+          <p className="mt-3 text-xs text-neutral-500">Scanned PDFs cannot be read. Export a text PDF or paste instead</p>
+        </div>
+      </div>
 
-              {/* Resume Input */}
-              <div className="bg-white rounded-2xl border border-neutral-200 p-6 shadow-soft">
-                <div className="flex items-center justify-between mb-6">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 bg-primary-50 rounded-xl flex items-center justify-center">
-                      <FileUp className="w-6 h-6 text-primary-500" />
-                    </div>
-                    <div>
-                      <h3 className="text-neutral-900 font-semibold">Resume</h3>
-                      <p className="text-neutral-500 text-sm">PDF, DOCX, or TXT</p>
-                    </div>
-                  </div>
-                  <div className="flex bg-neutral-100 rounded-lg p-1">
-                    <button
-                      onClick={() => setResumeInputMode('file')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                        resumeInputMode === 'file' ? 'bg-white text-neutral-900 shadow-sm' : 'text-neutral-500 hover:text-neutral-700'
-                      }`}
-                    >
-                      File
-                    </button>
-                    <button
-                      onClick={() => setResumeInputMode('text')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                        resumeInputMode === 'text' ? 'bg-white text-neutral-900 shadow-sm' : 'text-neutral-500 hover:text-neutral-700'
-                      }`}
-                    >
-                      Text
-                    </button>
-                  </div>
-                </div>
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <ActionButton
+          onClick={handleAnalyze}
+          disabled={!canAnalyze}
+          busy={busy}
+          done={scored}
+          label="Score resume"
+          busyLabel={mode === 'file' ? 'Reading resume' : 'Scoring'}
+          doneLabel="Scored"
+          className="btn-primary min-w-[168px]"
+        />
+        {result?.isValidResume && (
+          <button onClick={() => setEditing(false)} className="btn-ghost">
+            Back to results
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
-                {resumeInputMode === 'file' ? (
-                  <div className="relative">
-                    <label
-                      className={`block border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors ${
-                        dragActive 
-                          ? 'border-primary-400 bg-primary-50/50' 
-                          : resumeFile 
-                            ? 'border-success-300 bg-success-50/30' 
-                            : 'border-neutral-300 hover:border-neutral-400 bg-neutral-50'
-                      }`}
-                      onDragEnter={handleDrag}
-                      onDragLeave={handleDrag}
-                      onDragOver={handleDrag}
-                      onDrop={handleDrop}
-                    >
-                      <input
-                        type="file"
-                        ref={fileInputRef}
-                        accept=".pdf,.docx,.txt"
-                        onChange={(e) => e.target.files?.[0] && setResumeFile(e.target.files[0])}
-                        className="hidden"
-                      />
-                      {resumeFile ? (
-                        <div className="flex flex-col items-center gap-3">
-                          <div className="w-12 h-12 bg-success-100 rounded-xl flex items-center justify-center">
-                            <FileText className="w-6 h-6 text-success-600" />
-                          </div>
-                          <div>
-                            <p className="text-neutral-900 font-medium truncate max-w-[200px]">
-                              {resumeFile.name}
-                            </p>
-                            <p className="text-neutral-500 text-sm">{(resumeFile.size / 1024).toFixed(1)} KB</p>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center gap-3">
-                          <div className="w-12 h-12 bg-neutral-100 rounded-xl flex items-center justify-center">
-                            <Upload className="w-6 h-6 text-neutral-400" />
-                          </div>
-                          <div>
-                            <p className="text-neutral-700 font-medium">Drop file or click to upload</p>
-                            <p className="text-neutral-500 text-sm mt-1">PDF, DOCX, or TXT</p>
-                          </div>
-                        </div>
-                      )}
-                    </label>
-                    {resumeFile && (
-                      <button
-                        onClick={clearFile}
-                        className="absolute -top-2 -right-2 w-6 h-6 bg-white border border-neutral-200 rounded-full flex items-center justify-center hover:border-error-300 hover:bg-error-50 transition-colors shadow-soft"
-                      >
-                        <X className="w-3 h-3 text-neutral-400 hover:text-error-500" />
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <textarea
-                    value={resumeText}
-                    onChange={(e) => setResumeText(e.target.value)}
-                    placeholder="Paste your resume text here..."
-                    className="w-full h-48 bg-neutral-50 text-neutral-900 text-sm p-4 rounded-xl border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 resize-none"
-                  />
-                )}
+  if (!showResults || !result) {
+    return <div className="container-premium">{inputs}</div>;
+  }
+
+  /* ---------- Results ---------- */
+
+  const breakdown = [
+    { label: 'Keyword coverage', value: result.breakdown.keywords, weight: '45%' },
+    { label: 'Role fit', value: result.breakdown.roleFit, weight: '20%' },
+    { label: 'Measurable results', value: result.breakdown.impact, weight: '15%' },
+    { label: 'Structure', value: result.breakdown.structure, weight: '20%' },
+  ];
+
+  return (
+    <div className="container-premium pb-24">
+      {/* Context bar */}
+      <div className="pt-10 md:pt-12 pb-6 flex flex-col md:flex-row md:items-end md:justify-between gap-5">
+        <div className="min-w-0">
+          <p className="text-sm text-neutral-500 truncate">
+            <span className="text-neutral-700">{source}</span>
+            <span className="mx-2 text-neutral-300">/</span>
+            {result.jobTitle || 'Job post'}
+          </p>
+          <h1 className="mt-2 text-[30px] md:text-[36px] tracking-[-0.02em] leading-tight">
+            {scoreWord(result.score)} for this job
+          </h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setEditing(true)} className="btn-secondary h-10">
+            <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
+            Change inputs
+          </button>
+          <button onClick={() => setModal('tracker')} className="btn-primary h-10">
+            <KanbanSquare className="w-4 h-4" strokeWidth={1.5} />
+            Save to tracker
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-8 lg:gap-10 items-start">
+        {/* Main column */}
+        <div className="min-w-0 space-y-8 order-2 lg:order-1">
+          {result.suggestions.length > 0 && (
+            <section className="card p-5 sm:p-6">
+              <h2 className="text-[17px] font-medium tracking-normal mb-4">What to change first</h2>
+              <ol className="space-y-3">
+                {result.suggestions.map((s, i) => (
+                  <li key={i} className="grid grid-cols-[24px_1fr] gap-2 text-[15px] text-neutral-700">
+                    <span className="font-mono text-sm text-neutral-400 tabular pt-px">{i + 1}</span>
+                    <span>{s}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          <section>
+            <div className="flex items-baseline justify-between mb-3">
+              <h2 className="text-[17px] font-medium tracking-normal">Your resume, marked up</h2>
+              <span className="text-xs text-neutral-500">
+                <span className="hl">Highlighted</span> text covers a requirement
+              </span>
+            </div>
+            <AnimatedSheet text={resumeText} requirements={reqs} />
+          </section>
+
+          {/* AI review */}
+          <section id="ai-review" className="card p-5 sm:p-6 scroll-mt-24">
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              <div>
+                <h2 className="text-[17px] font-medium tracking-normal">AI review</h2>
+                <p className="mt-1 text-sm text-neutral-600 max-w-md">
+                  Sends your resume and the job post to Gemini for bullet rewrites and where to add missing keywords. Optional.
+                </p>
               </div>
-
-              {/* Job Description */}
-              <div className="bg-white rounded-2xl border border-neutral-200 p-6 shadow-soft">
-                <div className="flex items-center gap-3 mb-6">
-                  <div className="w-12 h-12 bg-tertiary-50 rounded-xl flex items-center justify-center">
-                    <Briefcase className="w-6 h-6 text-tertiary-600" />
-                  </div>
-                  <div>
-                    <h3 className="text-neutral-900 font-semibold">Job Description</h3>
-                    <p className="text-neutral-500 text-sm">Paste the full description</p>
-                  </div>
-                </div>
-                <textarea
-                  value={jobDescription}
-                  onChange={(e) => setJobDescription(e.target.value)}
-                  placeholder="Paste the job description here..."
-                  className="w-full h-48 bg-neutral-50 text-neutral-900 text-sm p-4 rounded-xl border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 resize-none"
-                />
-                <div className="flex items-center justify-between mt-4">
-                  <div className="flex gap-2">
-                    {[...Array(4)].map((_, i) => (
-                      <div
-                        key={i}
-                        className={`w-8 h-2 rounded-full transition-colors ${
-                          jobDescription.length > (i + 1) * 150 ? 'bg-primary-400' : 'bg-neutral-200'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <span className="text-neutral-500 text-sm font-medium">{jobDescription.length} chars</span>
-                </div>
-              </div>
-
-              {/* Analyze Button */}
-              <button
-                onClick={handleAnalyze}
-                disabled={!canAnalyze || isAnalyzing}
-                className="w-full flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 text-white py-4 text-sm font-semibold rounded-xl transition-all duration-300 hover:translate-y-[-2px] active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed shadow-soft hover:shadow-medium"
-              >
-                {isAnalyzing ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    Analyzing...
-                  </>
-                ) : (
-                  <>
-                    <Zap className="w-5 h-5" />
-                    Analyze Resume
-                  </>
-                )}
-              </button>
+              {!review && (
+                <button onClick={() => handleReview()} disabled={reviewBusy} className="btn-secondary h-10 shrink-0">
+                  {reviewBusy ? <Spinner /> : <Wand2 className="w-4 h-4" strokeWidth={1.5} />}
+                  {reviewBusy ? 'Reviewing' : 'Run AI review'}
+                </button>
+              )}
             </div>
 
-            {/* Right Column - Results */}
-            <div className="lg:col-span-3">
-              {!result ? (
-                <div className="h-full min-h-[500px] flex flex-col items-center justify-center text-center p-12 bg-white rounded-2xl border border-neutral-200 border-dashed">
-                  <div className="w-20 h-20 bg-primary-50 rounded-2xl flex items-center justify-center mb-6">
-                    <Terminal className="w-10 h-10 text-primary-400" />
-                  </div>
-                  <h3 className="text-neutral-900 font-semibold mb-2 text-xl">Ready to analyze</h3>
-                  <p className="text-neutral-500 max-w-xs">
-                    Upload your resume and job description to see your match score and optimization suggestions.
+            {aiError && (
+              <div className="mt-4 flex items-start gap-2.5 rounded-lg bg-error-50 border border-error-200 px-3.5 py-2.5 text-sm text-error-700">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" strokeWidth={1.5} />
+                {aiError}
+              </div>
+            )}
+
+            {reviewBusy && !review && (
+              <Thinking
+                className="mt-6"
+                steps={['Reading your resume', 'Comparing it with the job post', 'Drafting bullet rewrites', 'Checking where keywords fit']}
+                lines={[100, 94, 72, 0, 88, 60]}
+              />
+            )}
+
+            {review && (() => {
+              // Timeline: the verdict streams, then each rewrite, then the rest rises in
+              const live = reviewLive;
+              const t0 = live && review.verdict ? streamDuration(review.verdict) : 0;
+              const per = 650;
+              const tEnd = t0 + (review.rewrites?.length ?? 0) * per;
+              const d = (ms: number) => (live ? ({ '--d': `${ms}ms` } as React.CSSProperties) : undefined);
+              const rise = live ? 'rise' : '';
+              return (
+              <div key={review.verdict} className="mt-6 space-y-8">
+                {review.verdict && (
+                  <p className="text-[15px] text-neutral-800 border-l-2 border-primary-500 pl-4">
+                    <Stream text={review.verdict} active={live} />
                   </p>
-                </div>
-              ) : !result.isValidResume ? (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="bg-white rounded-2xl border border-error-200 p-12 text-center"
-                >
-                  <div className="w-16 h-16 bg-error-50 rounded-2xl flex items-center justify-center mx-auto mb-6">
-                    <AlertCircle className="w-8 h-8 text-error-500" />
-                  </div>
-                  <h3 className="text-neutral-900 text-xl mb-3 font-semibold">Invalid Resume</h3>
-                  <p className="text-error-600">{result.error}</p>
-                </motion.div>
-              ) : (
-                <div className="space-y-6">
-                  {/* Score Card */}
-                  <div className="bg-white rounded-2xl border border-neutral-200 p-8 shadow-soft">
-                    <div className="flex flex-col md:flex-row items-center gap-8">
-                      <ScoreCircle score={result.score} />
-                      <div className="flex-1 w-full">
-                        <div className="grid grid-cols-2 gap-4">
-                          {[
-                            { label: 'Skills', val: breakdown.skills, color: 'bg-primary-500' },
-                            { label: 'Experience', val: breakdown.experience, color: 'bg-primary-500' },
-                            { label: 'Impact', val: breakdown.impact, color: 'bg-primary-500' },
-                            { label: 'Quality', val: breakdown.quality, color: 'bg-primary-500' },
-                          ].map((item) => (
-                            <div key={item.label}>
-                              <div className="flex justify-between items-center mb-2">
-                                <span className="text-neutral-500 text-sm font-medium">{item.label}</span>
-                                <span className="text-neutral-900 text-sm font-semibold">{Math.round(item.val)}%</span>
-                              </div>
-                              <div className="h-2 bg-neutral-100 rounded-full overflow-hidden">
-                                <motion.div
-                                  initial={{ width: 0 }}
-                                  animate={{ width: `${item.val}%` }}
-                                  transition={{ duration: 1, delay: 0.2 }}
-                                  className={`h-full ${item.color} rounded-full`}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                )}
 
-                  {/* Keywords */}
-                  <div className="grid md:grid-cols-2 gap-6">
-                    <div className="bg-white rounded-2xl border border-success-200 p-6 shadow-soft">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-2 h-2 bg-success-500 rounded-full" />
-                          <h4 className="text-neutral-900 font-semibold">Found Keywords</h4>
-                        </div>
-                        <span className="bg-success-100 text-success-700 px-2 py-1 rounded-lg text-xs font-semibold">{result.foundKeywords.length}</span>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {result.foundKeywords.map((kw) => (
-                          <KeywordTag key={kw} keyword={kw} type="found" />
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="bg-white rounded-2xl border border-neutral-200 p-6 shadow-soft">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-2 h-2 bg-neutral-400 rounded-full" />
-                          <h4 className="text-neutral-900 font-semibold">Missing Keywords</h4>
-                        </div>
-                        <span className="bg-neutral-100 text-neutral-600 px-2 py-1 rounded-lg text-xs font-semibold">{result.missingKeywords.length}</span>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {result.missingKeywords.map((kw) => (
-                          <KeywordTag key={kw} keyword={kw} type="missing" />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Suggestions */}
-                  <div className="bg-white rounded-2xl border border-neutral-200 p-6 shadow-soft">
-                    <h4 className="text-neutral-900 font-semibold mb-4 flex items-center gap-2">
-                      <Sparkles className="w-5 h-5 text-primary-500" />
-                      Suggestions
-                    </h4>
+                {review.rewrites?.length > 0 && (
+                  <div>
+                    <h3 className="text-[15px] font-medium tracking-normal mb-3">Bullet rewrites</h3>
                     <ul className="space-y-3">
-                      {result.suggestions.map((suggestion, i) => (
-                        <li key={i} className="flex gap-3 text-sm">
-                          <span className="w-6 h-6 bg-primary-50 text-primary-600 rounded-lg font-semibold text-xs flex items-center justify-center shrink-0">{i + 1}</span>
-                          <span className="text-neutral-700 leading-relaxed">{suggestion}</span>
+                      {review.rewrites.map((r, i) => (
+                        <li key={i} className={`rounded-xl border border-neutral-900/10 bg-white p-4 ${rise}`} style={d(t0 + i * per)}>
+                          <p className="text-sm text-neutral-500 line-through decoration-neutral-300">{r.before}</p>
+                          <p className="mt-2 text-[15px] text-neutral-900">
+                            <Stream text={r.after} active={live} delay={t0 + i * per + 150} />
+                          </p>
+                          <div className="mt-2 flex items-center justify-between gap-3">
+                            <p className="text-xs text-neutral-500">{r.why}</p>
+                            <CopyButton text={r.after} />
+                          </div>
                         </li>
                       ))}
                     </ul>
                   </div>
+                )}
 
-                  {/* AI Assistant */}
-                  <div className="bg-white rounded-2xl border border-neutral-200 p-6 shadow-soft">
-                    <div className="flex items-center gap-3 mb-6">
-                      <div className="w-12 h-12 bg-primary-50 rounded-xl flex items-center justify-center">
-                        <Sparkles className="w-6 h-6 text-primary-500" />
-                      </div>
-                      <div>
-                        <h4 className="text-neutral-900 font-semibold">AI Assistant</h4>
-                        <p className="text-neutral-500 text-sm">Get personalized improvements</p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-3 mb-4">
-                      <div className="relative flex-1">
-                        <select
-                          value={geminiTask}
-                          onChange={(e) => setGeminiTask(e.target.value as GeminiTask)}
-                          className="w-full h-11 bg-neutral-50 text-neutral-900 text-sm px-4 pr-10 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 appearance-none"
-                        >
-                          <option value="tailor">Tailor to job description</option>
-                          <option value="rewrite_bullets">Rewrite bullet points</option>
-                          <option value="summary">Generate summary</option>
-                          <option value="interview_questions">Interview prep questions</option>
-                          <option value="salary_estimate">Salary estimate</option>
-                        </select>
-                        <ChevronDown className="w-4 h-4 text-neutral-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      </div>
-                      <button
-                        onClick={handleGenerateAI}
-                        disabled={isGenerating}
-                        className="inline-flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 text-white h-11 px-6 text-sm font-semibold rounded-lg transition-all duration-300 hover:translate-y-[-1px] active:translate-y-0 shadow-soft"
-                      >
-                        {isGenerating ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <>
-                            <Sparkles className="w-4 h-4" />
-                            Generate
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    {geminiError && (
-                      <div className="p-3 bg-error-50 border border-error-200 rounded-lg text-error-700 text-sm mb-4">
-                        {geminiError}
-                      </div>
-                    )}
-
-                    <AnimatePresence>
-                      {geminiOutput && (
-                        <motion.div
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: 'auto', opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          className="overflow-hidden"
-                        >
-                          <div className="p-4 bg-neutral-50 rounded-xl border border-neutral-200">
-                            <pre className="text-sm text-neutral-700 whitespace-pre-wrap font-sans leading-relaxed">
-                              {geminiOutput}
-                            </pre>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-
-                    {/* Quick Actions */}
-                    <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-neutral-200">
-                      <motion.button
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                        onClick={handleGenerateInterviewQuestions}
-                        disabled={isGeneratingInterview}
-                        className="flex items-center gap-2 p-3 bg-tertiary-50 rounded-xl border border-tertiary-200 hover:bg-tertiary-100 transition-colors text-left"
-                      >
-                        <div className="w-10 h-10 bg-tertiary-100 rounded-lg flex items-center justify-center shrink-0">
-                          {isGeneratingInterview ? (
-                            <Loader2 className="w-5 h-5 text-tertiary-600 animate-spin" />
-                          ) : (
-                            <span className="text-lg">🎯</span>
-                          )}
-                        </div>
-                        <div>
-                          <p className="font-medium text-neutral-900 text-sm">Interview Prep</p>
-                          <p className="text-neutral-500 text-xs">10 questions + answers</p>
-                        </div>
-                      </motion.button>
-
-                      <motion.button
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                        onClick={handleGenerateSalaryEstimate}
-                        disabled={isGeneratingSalary}
-                        className="flex items-center gap-2 p-3 bg-success-50 rounded-xl border border-success-200 hover:bg-success-100 transition-colors text-left"
-                      >
-                        <div className="w-10 h-10 bg-success-100 rounded-lg flex items-center justify-center shrink-0">
-                          {isGeneratingSalary ? (
-                            <Loader2 className="w-5 h-5 text-success-600 animate-spin" />
-                          ) : (
-                            <span className="text-lg">💰</span>
-                          )}
-                        </div>
-                        <div>
-                          <p className="font-medium text-neutral-900 text-sm">Salary Insight</p>
-                          <p className="text-neutral-500 text-xs">Market rate estimate</p>
-                        </div>
-                      </motion.button>
-                    </div>
-                  </div>
-
-                  {/* Next Steps - Cover Letter & Tracker */}
-                  <div className="grid md:grid-cols-2 gap-6">
-                    {/* Generate Cover Letter */}
-                    <motion.button
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => handleGenerateCoverLetter()}
-                      disabled={isGeneratingCoverLetter}
-                      className="bg-white rounded-2xl border border-neutral-200 p-6 text-left hover:border-primary-300 hover:shadow-medium transition-all group shadow-soft"
-                    >
-                      <div className="flex items-start gap-4">
-                        <div className="w-14 h-14 bg-primary-50 rounded-xl flex items-center justify-center group-hover:bg-primary-100 transition-colors">
-                          {isGeneratingCoverLetter ? (
-                            <Loader2 className="w-7 h-7 text-primary-500 animate-spin" />
-                          ) : (
-                            <FileText className="w-7 h-7 text-primary-500" />
-                          )}
-                        </div>
-                        <div className="flex-1">
-                          <h4 className="text-neutral-900 font-semibold mb-1">
-                            {isGeneratingCoverLetter ? 'Writing your letter...' : 'Generate Cover Letter'}
-                          </h4>
-                          <p className="text-neutral-500 text-sm">
-                            Transform your resume and this job into a tailored cover letter
-                          </p>
-                        </div>
-                      </div>
-                    </motion.button>
-
-                    {/* Save to Tracker */}
-                    <motion.button
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => setShowTrackerModal(true)}
-                      className="bg-white rounded-2xl border border-neutral-200 p-6 text-left hover:border-success-300 hover:shadow-medium transition-all group shadow-soft"
-                    >
-                      <div className="flex items-start gap-4">
-                        <div className="w-14 h-14 bg-success-50 rounded-xl flex items-center justify-center group-hover:bg-success-100 transition-colors">
-                          <Briefcase className="w-7 h-7 text-success-600" />
-                        </div>
-                        <div className="flex-1">
-                          <h4 className="text-neutral-900 font-semibold mb-1">Save to Job Tracker</h4>
-                          <p className="text-neutral-500 text-sm">
-                            Track this application and follow up at the right time
-                          </p>
-                        </div>
-                      </div>
-                    </motion.button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </main>
-
-      {/* Cover Letter Modal */}
-      <AnimatePresence>
-        {showCoverLetterModal && coverLetter && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowCoverLetterModal(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white border border-neutral-200 rounded-2xl max-w-2xl w-full max-h-[80vh] overflow-y-auto shadow-strong"
-            >
-              <div className="p-6 border-b border-neutral-200 flex items-center justify-between bg-neutral-50 rounded-t-2xl">
-                <div>
-                  <h3 className="text-neutral-900 font-semibold text-lg">Your Cover Letter</h3>
-                  <p className="text-neutral-500 text-sm">Generated from your resume and job description</p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(coverLetter);
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 2000);
-                    }}
-                    className="p-2 bg-white border border-neutral-200 rounded-lg hover:border-primary-300 hover:bg-primary-50 transition-colors"
-                    title="Copy"
-                  >
-                    {copied ? <Check className="w-5 h-5 text-success-500" /> : <Copy className="w-5 h-5 text-neutral-500" />}
-                  </button>
-                  <button
-                    onClick={() => setShowCoverLetterModal(false)}
-                    className="p-2 bg-white border border-neutral-200 rounded-lg hover:border-error-300 hover:bg-error-50 transition-colors"
-                  >
-                    <X className="w-5 h-5 text-neutral-500" />
-                  </button>
-                </div>
-              </div>
-              <div className="p-6">
-                <pre className="text-neutral-700 whitespace-pre-wrap font-sans leading-relaxed">
-                  {coverLetter}
-                </pre>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Save to Tracker Modal */}
-      <AnimatePresence mode="wait">
-        {showTrackerModal && (
-          <motion.div
-            key="tracker-modal"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowTrackerModal(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white border border-neutral-200 rounded-2xl max-w-md w-full shadow-strong"
-            >
-              <div className="p-6 border-b border-neutral-200 bg-neutral-50 rounded-t-2xl">
-                <h3 className="text-neutral-900 font-semibold text-lg">Save to Job Tracker</h3>
-                <p className="text-neutral-500 text-sm">Track this application</p>
-              </div>
-              <div className="p-6 space-y-4">
-                <input
-                  type="text"
-                  placeholder="Company name *"
-                  value={trackerForm.company}
-                  onChange={e => setTrackerForm({...trackerForm, company: e.target.value})}
-                  className="w-full bg-neutral-50 text-neutral-900 px-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Role / Position *"
-                  value={trackerForm.role}
-                  onChange={e => setTrackerForm({...trackerForm, role: e.target.value})}
-                  className="w-full bg-neutral-50 text-neutral-900 px-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Location (optional)"
-                  value={trackerForm.location}
-                  onChange={e => setTrackerForm({...trackerForm, location: e.target.value})}
-                  className="w-full bg-neutral-50 text-neutral-900 px-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Salary range (optional)"
-                  value={trackerForm.salary}
-                  onChange={e => setTrackerForm({...trackerForm, salary: e.target.value})}
-                  className="w-full bg-neutral-50 text-neutral-900 px-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                />
-                <input
-                  type="url"
-                  placeholder="Job posting URL (optional)"
-                  value={trackerForm.url}
-                  onChange={e => setTrackerForm({...trackerForm, url: e.target.value})}
-                  className="w-full bg-neutral-50 text-neutral-900 px-4 py-3 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 text-sm"
-                />
-                <textarea
-                  placeholder="Notes (optional) - Interview dates, recruiter name, etc."
-                  value={trackerForm.notes}
-                  onChange={e => setTrackerForm({...trackerForm, notes: e.target.value})}
-                  className="w-full h-24 bg-neutral-50 text-neutral-900 text-sm p-4 rounded-lg border border-neutral-200 focus:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-100 resize-none"
-                />
-                <div className="flex gap-3 pt-2">
-                  <button
-                    onClick={handleSaveToTracker}
-                    disabled={!trackerForm.company?.trim() || !trackerForm.role?.trim()}
-                    className="flex-1 inline-flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 text-white py-3 text-sm font-semibold rounded-lg transition-all duration-300 hover:translate-y-[-2px] active:translate-y-0 disabled:opacity-50"
-                  >
-                    <Briefcase className="w-4 h-4" />
-                    Save Application
-                  </button>
-                  <button
-                    onClick={() => setShowTrackerModal(false)}
-                    className="px-6 py-3 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 rounded-lg transition-colors text-sm"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {/* Interview Questions Modal */}
-      <AnimatePresence>
-        {showInterviewModal && interviewQuestions && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowInterviewModal(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white border border-neutral-200 rounded-2xl max-w-3xl w-full max-h-[85vh] overflow-y-auto shadow-strong"
-            >
-              <div className="p-6 border-b border-neutral-200 flex items-center justify-between bg-tertiary-50 rounded-t-2xl">
-                <div>
-                  <h3 className="text-neutral-900 font-semibold text-lg">🎯 Interview Preparation</h3>
-                  <p className="text-neutral-500 text-sm">10 common questions with answer frameworks</p>
-                </div>
-                <button
-                  onClick={() => setShowInterviewModal(false)}
-                  className="p-2 bg-white border border-neutral-200 rounded-lg hover:border-error-300 hover:bg-error-50 transition-colors"
-                >
-                  <X className="w-5 h-5 text-neutral-500" />
-                </button>
-              </div>
-              <div className="p-6">
-                <pre className="text-neutral-700 whitespace-pre-wrap font-sans leading-relaxed text-sm">
-                  {interviewQuestions}
-                </pre>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Salary Estimate Modal */}
-      <AnimatePresence>
-        {showSalaryModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowSalaryModal(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white border border-neutral-200 rounded-2xl max-w-md w-full shadow-strong"
-            >
-              <div className="p-6 border-b border-neutral-200 flex items-center justify-between bg-success-50 rounded-t-2xl">
-                <div>
-                  <h3 className="text-neutral-900 font-semibold text-lg">💰 Salary Insight</h3>
-                  <p className="text-neutral-500 text-sm">Market rate estimate for this role</p>
-                </div>
-                <button
-                  onClick={() => setShowSalaryModal(false)}
-                  className="p-2 bg-white border border-neutral-200 rounded-lg hover:border-error-300 hover:bg-error-50 transition-colors"
-                >
-                  <X className="w-5 h-5 text-neutral-500" />
-                </button>
-              </div>
-              <div className="p-6 space-y-6">
-                {salaryEstimate ? (
-                  <>
-                    <div className="text-center">
-                      <p className="text-neutral-500 text-sm mb-2">Estimated Range</p>
-                      <p className="text-3xl font-semibold text-neutral-900">
-                        {salaryEstimate.currency} {salaryEstimate.range_low.toLocaleString()} - {salaryEstimate.range_high.toLocaleString()}
-                      </p>
-                      <p className="text-neutral-400 text-xs mt-1 capitalize">per {salaryEstimate.period}</p>
-                      <span className={`inline-block mt-3 px-3 py-1 rounded-full text-xs font-medium ${
-                        salaryEstimate.confidence === 'high' ? 'bg-success-100 text-success-700' :
-                        salaryEstimate.confidence === 'medium' ? 'bg-warning-100 text-warning-700' :
-                        'bg-neutral-100 text-neutral-600'
-                      }`}>
-                        {salaryEstimate.confidence} confidence
-                      </span>
-                    </div>
-                    
-                    {salaryEstimate.factors?.length > 0 && (
-                      <div>
-                        <p className="text-neutral-500 text-sm mb-3">Factors affecting salary:</p>
-                        <ul className="space-y-2">
-                          {salaryEstimate.factors.map((factor, i) => (
-                            <li key={i} className="flex items-start gap-2 text-sm text-neutral-700">
-                              <span className="w-1.5 h-1.5 bg-success-500 rounded-full mt-2 shrink-0" />
-                              {factor}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    
-                    {salaryEstimate.notes && (
-                      <div className="p-4 bg-neutral-50 rounded-xl border border-neutral-200">
-                        <p className="text-neutral-600 text-sm">{salaryEstimate.notes}</p>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="text-center py-8">
-                    <p className="text-neutral-500">Unable to generate estimate. Job description may not contain enough salary information.</p>
+                {review.missing?.length > 0 && (
+                  <div className={rise} style={d(tEnd)}>
+                    <h3 className="text-[15px] font-medium tracking-normal mb-3">Where to add missing keywords</h3>
+                    <ul className="divide-y divide-neutral-900/10 border-y border-neutral-900/10">
+                      {review.missing.map((m, i) => (
+                        <li key={i} className="py-3 grid grid-cols-1 sm:grid-cols-[160px_1fr] gap-1 sm:gap-4 text-sm">
+                          <span className="font-medium text-neutral-900">{m.keyword}</span>
+                          <span className="text-neutral-700">
+                            <span className="text-neutral-500">{m.where}. </span>
+                            {m.example}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
+                {review.fixes?.length > 0 && (
+                  <div className={rise} style={d(tEnd + 150)}>
+                    <h3 className="text-[15px] font-medium tracking-normal mb-3">Other fixes</h3>
+                    <ul className="space-y-2 text-sm text-neutral-700 list-disc pl-5 marker:text-neutral-300">
+                      {review.fixes.map((f, i) => <li key={i}>{f}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl bg-neutral-50 border border-neutral-900/[0.06] p-4">
+                  <div className="flex-1">
+                    <p className="text-[15px] font-medium text-neutral-900">Apply these to a copy of your resume</p>
+                    <p className="mt-0.5 text-sm text-neutral-600">Pick the changes you agree with and watch the score update.</p>
+                  </div>
+                  <button onClick={() => setModal('tailor')} className="btn-primary h-10 shrink-0">
+                    <Scissors className="w-4 h-4" strokeWidth={1.5} />
+                    Tailor this resume
+                  </button>
+                </div>
+
+                <button onClick={() => handleReview(true)} disabled={reviewBusy} className="btn-ghost -ml-3 text-sm">
+                  {reviewBusy ? <Spinner /> : <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                  Run again
+                </button>
+              </div>
+              );
+            })()}
+          </section>
+        </div>
+
+        {/* Sidebar */}
+        <aside className="order-1 lg:order-2 lg:sticky lg:top-24 card p-5 sm:p-6">
+          <SidebarBlock title="Match score">
+            <p className="font-mono text-[56px] leading-none text-neutral-900 tabular">
+              <ScoreNumber value={result.score} />
+              <span className="text-xl text-neutral-400">/100</span>
+            </p>
+            <div className="mt-5 space-y-3.5">
+              {breakdown.map((b) => (
+                <div key={b.label}>
+                  <div className="flex justify-between text-sm mb-1.5">
+                    <span className="text-neutral-700">
+                      {b.label} <span className="text-neutral-400 text-xs">{b.weight}</span>
+                    </span>
+                    <span className="font-mono text-neutral-900 tabular">{b.value}</span>
+                  </div>
+                  <Meter value={b.value} />
+                </div>
+              ))}
+            </div>
+          </SidebarBlock>
+
+          <SidebarBlock title="Missing" meta={`${missing.length} of ${reqs.length}`}>
+            {missing.length === 0 ? (
+              <p className="text-sm text-neutral-600">Every requirement found in the post appears in your resume</p>
+            ) : (
+              <ul className="space-y-2">
+                {missing.map((r) => (
+                  <li key={r.term} className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="hl-missing text-neutral-900">{r.term}</span>
+                    <span className="text-xs text-neutral-500 shrink-0">{importanceLabel[r.importance]}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </SidebarBlock>
+
+          {covered.length > 0 && (
+            <SidebarBlock title="Covered" meta={`${covered.length}`}>
+              <div className="flex flex-wrap gap-1.5">
+                {covered.map((r) => (
+                  <span key={r.term} className="inline-flex h-7 items-center rounded-md bg-mist-light px-2.5 text-[13px] text-neutral-800" title={r.evidence}>
+                    {r.term}
+                  </span>
+                ))}
+              </div>
+            </SidebarBlock>
+          )}
+
+          <SidebarBlock title="ATS and structure" meta={`${result.checks.filter((c) => c.pass).length}/${result.checks.length}`}>
+            <ul className="space-y-2.5">
+              {result.checks.map((c) => (
+                <li key={c.id} className="grid grid-cols-[16px_1fr] gap-2.5 text-sm">
+                  {c.pass ? (
+                    <Check className="w-4 h-4 mt-0.5 text-success-500" strokeWidth={2} />
+                  ) : (
+                    <X className="w-4 h-4 mt-0.5 text-error-500" strokeWidth={2} />
+                  )}
+                  <span>
+                    <span className="text-neutral-900">{c.label}</span>
+                    {!c.pass && <span className="block text-neutral-600 text-[13px] mt-0.5">{c.detail}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </SidebarBlock>
+
+          <SidebarBlock title="Next">
+            <div className="space-y-1 -mx-2">
+              <button onClick={handleTailor} disabled={reviewBusy} className="w-full flex items-center gap-3 h-10 px-2 rounded-md text-sm text-neutral-800 hover:bg-neutral-900/5 transition-colors">
+                {reviewBusy ? <Spinner className="w-4 h-4 text-neutral-500" /> : <Scissors className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />}
+                <span className="flex-1 text-left">Tailor this resume</span>
+                <ArrowRight className="w-4 h-4 text-neutral-400" strokeWidth={1.5} />
+              </button>
+              <button onClick={handleLetter} disabled={letterBusy} className="w-full flex items-center gap-3 h-10 px-2 rounded-md text-sm text-neutral-800 hover:bg-neutral-900/5 transition-colors">
+                {letterBusy ? <Spinner className="w-4 h-4 text-neutral-500" /> : <PenLine className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />}
+                <span className="flex-1 text-left">Write a cover letter</span>
+                <ArrowRight className="w-4 h-4 text-neutral-400" strokeWidth={1.5} />
+              </button>
+              <button onClick={handleInterview} disabled={interviewBusy} className="w-full flex items-center gap-3 h-10 px-2 rounded-md text-sm text-neutral-800 hover:bg-neutral-900/5 transition-colors">
+                {interviewBusy ? <Spinner className="w-4 h-4 text-neutral-500" /> : <MessagesSquare className="w-4 h-4 text-neutral-500" strokeWidth={1.5} />}
+                <span className="flex-1 text-left">Prepare for the interview</span>
+                <ArrowRight className="w-4 h-4 text-neutral-400" strokeWidth={1.5} />
+              </button>
+            </div>
+          </SidebarBlock>
+        </aside>
+      </div>
+
+      {/* Cover letter */}
+      <Modal
+        open={modal === 'letter'}
+        onClose={() => setModal(null)}
+        title="Cover letter draft"
+        description="Edit it so it sounds like you before sending"
+        width="max-w-2xl"
+        footer={
+          <>
+            <a href="/cover-letter" className="btn-ghost">Open cover letters</a>
+            {!letterBusy && <CopyButton text={letter} label="Copy letter" />}
+          </>
+        }
+      >
+        {letterBusy ? (
+          <Thinking steps={['Reading the job post', 'Picking what to lead with', 'Writing the draft']} lines={[100, 96, 88, 0, 100, 92, 70]} className="py-2" />
+        ) : (
+          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-neutral-800">
+            <Stream text={letter} active={letterLive} onDone={() => setLetterLive(false)} />
+          </p>
+        )}
+      </Modal>
+
+      {/* Interview prep */}
+      <Modal open={modal === 'interview'} onClose={() => setModal(null)} title="Interview preparation" description="Likely questions for this role, with an outline from your own experience" width="max-w-2xl">
+        {interviewBusy && (
+          <Thinking steps={['Reading the job post', 'Finding what they will ask about', 'Outlining answers from your resume']} lines={[90, 100, 64, 0, 86, 100, 58]} className="py-2" />
+        )}
+        <ol className={`space-y-6 ${interviewBusy ? 'hidden' : ''}`}>
+          {interview?.questions?.map((q, i) => (
+            <li key={i} className="grid grid-cols-[28px_1fr] gap-2 rise" style={{ '--d': `${i * 90}ms` } as React.CSSProperties}>
+              <span className="font-mono text-sm text-neutral-400 tabular pt-0.5">{String(i + 1).padStart(2, '0')}</span>
+              <div>
+                <p className="text-[15px] font-medium text-neutral-900">{q.question}</p>
+                <p className="mt-1 text-xs text-neutral-500">{q.why}</p>
+                <p className="mt-2 text-sm text-neutral-700">{q.answer}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </Modal>
+
+      {/* Tailor */}
+      {review && (
+        <TailorModal
+          open={modal === 'tailor'}
+          onClose={() => setModal(null)}
+          resumeText={resumeText}
+          job={job}
+          jobTitle={result.jobTitle}
+          review={review}
+          baseScore={result.score}
+          onUse={(text, score) => {
+            const before = result.score;
+            setModal(null);
+            setPasted(text);
+            runAnalysis(text, job, `${source.replace(/ · tailored$/, '')} · tailored`);
+            showToast(score > before ? `Tailored version scores ${score}, up from ${before}` : 'Tailored version scored', 'success');
+          }}
+          onOpenInBuilder={(text) => {
+            sessionStorage.setItem('ts_tailored_text', text);
+            window.history.pushState({}, '', '/templates');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }}
+        />
+      )}
+
+      {/* Save to tracker */}
+      <Modal
+        open={modal === 'tracker'}
+        onClose={() => setModal(null)}
+        title="Save to tracker"
+        description={`Saved with this match score of ${result.score}`}
+        footer={
+          <>
+            <button onClick={() => setModal(null)} className="btn-ghost">Cancel</button>
+            <ActionButton
+              onClick={handleSaveTracker}
+              disabled={!tracker.company.trim() || !tracker.role.trim()}
+              busy={saving}
+              done={saved}
+              label="Save application"
+              busyLabel="Saving"
+              doneLabel="Saved"
+              className="btn-primary h-10"
+            />
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Company">
+              <input className="field" value={tracker.company} onChange={(e) => setTracker({ ...tracker, company: e.target.value })} />
+            </Field>
+            <Field label="Role">
+              <input className="field" value={tracker.role} onChange={(e) => setTracker({ ...tracker, role: e.target.value })} />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Location" hint="optional">
+              <input className="field" value={tracker.location} onChange={(e) => setTracker({ ...tracker, location: e.target.value })} />
+            </Field>
+            <Field label="Job link" hint="optional">
+              <input className="field" type="url" value={tracker.url} onChange={(e) => setTracker({ ...tracker, url: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Notes" hint="optional">
+            <textarea className="field h-20 resize-none" value={tracker.notes} onChange={(e) => setTracker({ ...tracker, notes: e.target.value })} />
+          </Field>
+          {!isAuthenticated && <p className="text-xs text-neutral-500">You will be asked to sign in first. The form is kept.</p>}
+        </div>
+      </Modal>
     </div>
   );
 };
