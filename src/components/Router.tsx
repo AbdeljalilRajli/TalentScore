@@ -42,7 +42,7 @@ const TITLES: Record<string, string> = {
   '/privacy': 'Privacy',
   '/terms': 'Terms',
 };
-const HOME_TITLE = 'TalentScore — Score your resume against the job';
+const HOME_TITLE = 'TalentScore — Score your resume against the exact job you want';
 
 const PageFallback = () => (
   <div className="flex-1 flex items-center justify-center py-32" aria-busy="true">

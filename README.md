@@ -1,63 +1,52 @@
+<div align="center">
+
+<img src="public/favicon.svg" width="56" alt="TalentScore logo" />
+
 # TalentScore
 
-Score a resume against one specific job post, fix what is missing, and keep track of every application.
+**Score your resume against the exact job you want.**
+See what a job post asks for, what your resume covers and what to fix before you apply.
+
+[Live demo](https://talentscore-ai.vercel.app) · [Report an issue](https://github.com/AbdeljalilRajli/TalentScore/issues)
+
+<br />
+
+<img src="docs/hero.png" alt="TalentScore homepage: a resume marked up against a job post with a match score" width="100%" />
+
+</div>
+
+<br />
 
 ## Features
 
-- **Resume analysis**: upload PDF, DOCX or TXT and paste a job post. The requirements are pulled out of the post, matched against the resume and shown as highlights on the resume itself, with ATS and structure checks. Runs in the browser, no AI needed
-- **AI review** (optional): bullet rewrites and where to add missing keywords, through Google Gemini
-- **Resume builder**: four ATS-safe templates, drag and drop sections, PDF export, and import from an existing resume file
-- **Cover letters**: drafts from your resume and the job post, saved to your account
-- **Application tracker**: board by status, match score kept with each application, follow-up dates, re-scoring from the saved job post
-- **LinkedIn profile**: headline, About and experience text built from a saved resume
+| | |
+|---|---|
+| **Resume scoring** | Requirements are pulled from the job post and highlighted on your resume, with ATS checks. Runs in the browser, no AI needed |
+| **Tailor to a job** | Accept or reject AI rewrites and keywords and watch the score update live |
+| **AI review** | Bullet rewrites, where to add missing keywords, cover letters and interview questions, through Google Gemini |
+| **Resume builder** | Four ATS-safe templates, resume import, and a PDF with real, selectable text |
+| **Tracker and dashboard** | Applications by status with their scores, follow-up reminders and skill gaps across every job |
+| **LinkedIn profile** | Headline and About text built from a saved resume |
 
-## Tech stack
+## Built with
 
-React, TypeScript, Vite, Tailwind CSS, Firebase (Auth and Firestore), Vercel serverless functions for AI
+| Frontend | Backend | Data and AI |
+|---|---|---|
+| React 19, TypeScript, Vite | Vercel serverless functions | Firebase Auth and Firestore |
+| Tailwind CSS | Express for local development | Google Gemini API |
 
-## Quick start
+## Run it locally
 
 ```bash
 npm install
-npm run dev
+cp .env.example .env   # add your Firebase and Gemini keys
+npm run dev            # site on :5173, API on :5174
 ```
 
-`npm run dev` starts the site on http://localhost:5173 and the local API on port 5174 together.
+The Gemini key stays on the server: never prefix it with `VITE_`. Firestore security rules are in [`firestore.rules`](firestore.rules). Deploy on Vercel with the same environment variables.
 
-## Environment variables
+<br />
 
-Create a `.env` file in the project root:
-
-```
-VITE_FIREBASE_API_KEY=
-VITE_FIREBASE_AUTH_DOMAIN=
-VITE_FIREBASE_PROJECT_ID=
-VITE_FIREBASE_STORAGE_BUCKET=
-VITE_FIREBASE_MESSAGING_SENDER_ID=
-VITE_FIREBASE_APP_ID=
-
-# Server only. Never prefix with VITE_, or the key ships to every visitor
-GEMINI_API_KEY=
-# Optional
-GEMINI_MODEL=gemini-flash-latest
-GEMINI_FALLBACK_MODEL=gemini-flash-lite-latest
-AI_DAILY_LIMIT=25
-```
-
-On Vercel, add the same variables in Project settings → Environment variables. `GEMINI_API_KEY` is read by `api/ai.js` only.
-
-## Firestore data
-
-Everything lives under `users/{uid}`: `resumes`, `applications` and `coverLetters`. The security rules must let a signed-in user read and write their own `users/{uid}/**` documents. The rules are in [`firestore.rules`](firestore.rules): paste them into Firebase console → Firestore Database → Rules and publish.
-
-## Deployment
-
-```bash
-npm run build
-```
-
-Deploy to Vercel so the `api/` functions run alongside the static site.
-
----
-
-Built by [Abdeljalil](https://www.3bdeljalil.com/)
+<div align="center">
+<sub>Built by <a href="https://www.3bdeljalil.com/">Abdeljalil Rajli</a></sub>
+</div>
